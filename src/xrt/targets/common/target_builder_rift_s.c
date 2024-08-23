@@ -31,6 +31,10 @@
 #include "ht_ctrl_emu/ht_ctrl_emu_interface.h"
 #endif
 
+#ifdef XRT_BUILD_DRIVER_SOLARXR
+#include "solarxr/solarxr_interface.h"
+#endif
+
 #include "rift_s/rift_s_interface.h"
 #include "rift_s/rift_s.h"
 
@@ -196,6 +200,21 @@ rift_s_open_system_impl(struct xrt_builder *xb,
 			left_xdev = two_hands[0];
 			right_xdev = two_hands[1];
 		}
+	}
+#endif
+
+#ifdef XRT_BUILD_DRIVER_SOLARXR
+	if (xsysd->static_roles.body == NULL) {
+		const uint32_t count =
+		    solarxr_device_create_xdevs((hmd_xdev != NULL) ? hmd_xdev->tracking_origin : NULL,
+		                                &xsysd->static_xdevs[xsysd->static_xdev_count],
+		                                ARRAY_SIZE(xsysd->static_xdevs) - xsysd->static_xdev_count);
+		if (count != 0) {
+			xsysd->static_roles.body = xsysd->static_xdevs[xsysd->static_xdev_count];
+			solarxr_device_set_feeder_devices(xsysd->static_roles.body, xsysd->static_xdevs,
+			                                  xsysd->static_xdev_count);
+		}
+		xsysd->static_xdev_count += count;
 	}
 #endif
 
