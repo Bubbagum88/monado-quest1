@@ -17,6 +17,8 @@
 #include "util/u_pretty_print.h"
 #include "util/u_thread_priority.h"
 
+#include "math/m_api.h"
+
 #include "vk/vk_surface_info.h"
 
 #include "main/comp_compositor.h"
@@ -55,6 +57,16 @@ get_vk(struct comp_target_swapchain *cts)
 {
 	return &cts->base.c->base.vk;
 }
+
+#ifdef VK_EXT_present_timing
+static struct comp_target_swapchain_frame_info *
+get_frame(struct comp_target_swapchain *cts, uint64_t frame_id)
+{
+	size_t index = (size_t)(frame_id % COMP_TARGET_SWAPCHAIN_NUM_PAST_FRAMES);
+
+	return &cts->past_frames[index];
+}
+#endif
 
 static inline bool
 is_shared_present_mode(struct vk_bundle *vk, VkPresentModeKHR present_mode)
@@ -395,12 +407,289 @@ done:
 	return true;
 }
 
+#ifdef VK_EXT_present_timing
+static bool
+reject_buggy_frame_info(struct comp_target_swapchain *cts,
+                        uint64_t frame_id,
+                        int64_t prev_actual_present_time_ns,
+                        int64_t actual_present_time_ns)
+{
+	int64_t now_ns = os_monotonic_get_ns();
+
+	// With Mesa on Xorg or KHR_display, the first few timestamps are often
+	// wrong. With Mesa on Wayland (Weston), the timestamp is occasionally wrong
+	// after missing vblank. Skip processing the frame if the current or
+	// previous frame's present time is more than a second in the past.
+	if (!time_is_within_range_of_each_other(now_ns, actual_present_time_ns, U_TIME_1S_IN_NS) ||
+	    !time_is_within_range_of_each_other(now_ns, prev_actual_present_time_ns, U_TIME_1S_IN_NS)) {
+		COMP_WARN(cts->base.c,                                 //
+		          "Discarding timing for frame 0x%08" PRIx64   //
+		          "\n\tnow_ns: %" PRId64                       //
+		          "\n\tactual_present_time_ns: %" PRId64       //
+		          "\n\tprev_actual_present_time_ns: %" PRId64, //
+		          frame_id,                                    //
+		          now_ns,                                      //
+		          actual_present_time_ns,                      //
+		          prev_actual_present_time_ns);                //
+
+		return true;
+	}
+
+	return false;
+}
+
+static void
+calculate_present_timings(struct comp_target_swapchain *cts,
+                          struct comp_target_swapchain_frame_info *prev_f,
+                          struct comp_target_swapchain_frame_info *f,
+                          int64_t *out_earliest_present_time_ns,
+                          int64_t *out_target_vblank_time_ns)
+{
+	uint64_t diff_id = f->frame_id - prev_f->frame_id;
+
+	int64_t actual_present_time_ns = f->actual_present_time_ns;
+	int64_t prev_actual_present_time_ns = prev_f->actual_present_time_ns;
+
+	int64_t min_earliest_present_time_ns =
+	    MIN(prev_actual_present_time_ns + cts->base.c->frame_interval_ns * (int64_t)diff_id - U_TIME_HALF_MS_IN_NS,
+	        actual_present_time_ns - cts->present_timing.frame_interval_ns + U_TIME_HALF_MS_IN_NS);
+
+	*out_earliest_present_time_ns = prev_actual_present_time_ns;
+	while (*out_earliest_present_time_ns < min_earliest_present_time_ns) {
+		*out_earliest_present_time_ns += cts->present_timing.frame_interval_ns;
+
+		// Use hardware timestamp if possible.
+		if (time_is_within_half_ms(*out_earliest_present_time_ns, actual_present_time_ns)) {
+			*out_earliest_present_time_ns = actual_present_time_ns;
+		}
+	}
+
+	int64_t min_target_vblank_time_ns =
+	    prev_actual_present_time_ns + cts->base.c->frame_interval_ns * (int64_t)diff_id - U_TIME_HALF_MS_IN_NS;
+
+	*out_target_vblank_time_ns = prev_actual_present_time_ns;
+	do {
+		*out_target_vblank_time_ns += cts->present_timing.frame_interval_ns;
+
+		// Use hardware timestamp if possible.
+		if (time_is_within_half_ms(*out_target_vblank_time_ns, actual_present_time_ns)) {
+			*out_target_vblank_time_ns = actual_present_time_ns;
+		}
+	} while (*out_target_vblank_time_ns < min_target_vblank_time_ns);
+}
+
+static void
+do_process_frame_info(struct comp_target_swapchain *cts, struct comp_target_swapchain_frame_info *f)
+{
+	// Do not process the same frame twice.
+	if (f->processed) {
+		return;
+	}
+
+	int64_t actual_present_time_ns = f->actual_present_time_ns;
+	int64_t gpu_end_ns = f->gpu_end_ns;
+
+	// Only process frame if info is complete.
+	if (actual_present_time_ns == 0 || gpu_end_ns == 0) {
+		return;
+	}
+
+	// Get frame info for previous frame.
+	uint64_t prev_frame_id = f->frame_id - cts->base.image_count + 1;
+	struct comp_target_swapchain_frame_info *prev_f = get_frame(cts, prev_frame_id);
+	if (prev_f->frame_id == 0 || prev_f->frame_id != prev_frame_id) {
+		return;
+	}
+
+	int64_t prev_actual_present_time_ns = prev_f->actual_present_time_ns;
+
+	// Only process frame if the previous frame's present time is known.
+	if (prev_actual_present_time_ns == 0) {
+		return;
+	}
+
+	// Reject invalid timestamps from buggy drivers.
+	if (reject_buggy_frame_info(cts, f->frame_id, prev_actual_present_time_ns, actual_present_time_ns)) {
+		f->processed = true;
+		return;
+	}
+
+	int64_t earliest_present_time_ns;
+	int64_t target_vblank_time_ns;
+	calculate_present_timings(cts, prev_f, f, &earliest_present_time_ns, &target_vblank_time_ns);
+
+	// Calculate present margin as time until target vblank.
+	int64_t present_margin_ns = target_vblank_time_ns - gpu_end_ns;
+	// Pacer cannot handle negative present margin, zero it out here if negative.
+	if (present_margin_ns < 0) {
+		present_margin_ns = 0;
+	}
+
+	// Send timestamps to pacer.
+	int64_t now_ns = os_monotonic_get_ns();
+	u_pc_info(cts->upc,                   //
+	          f->frame_id,                //
+	          f->desired_present_time_ns, //
+	          actual_present_time_ns,     //
+	          earliest_present_time_ns,   //
+	          present_margin_ns,          //
+	          now_ns);                    //
+
+	// Mark frame as processed.
+	f->processed = true;
+}
+
+static VkSwapchainCalibratedTimestampInfoEXT
+make_calibrated_timestamp_info(struct comp_target_swapchain *cts,
+                               VkTimeDomainEXT time_domain,
+                               uint64_t time_domain_id,
+                               VkPresentStageFlagsEXT present_stage)
+{
+	VkSwapchainCalibratedTimestampInfoEXT info = {
+	    .sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CALIBRATED_TIMESTAMP_INFO_EXT,
+	    .pNext = NULL,
+	    .swapchain = cts->swapchain.handle,
+	    .presentStage = time_domain == VK_TIME_DOMAIN_PRESENT_STAGE_LOCAL_EXT ? present_stage : 0,
+	    .timeDomainId = time_domain_id,
+	};
+	return info;
+}
+
+static VkResult
+convert_timestamp_to_host_ns(struct comp_target_swapchain *cts,
+                             VkTimeDomainEXT time_domain,
+                             uint64_t time_domain_id,
+                             VkPresentStageFlagsEXT present_stage,
+                             uint64_t *in_out_timestamp)
+{
+	struct vk_bundle *vk = get_vk(cts);
+
+	VkSwapchainCalibratedTimestampInfoEXT swapchain =
+	    make_calibrated_timestamp_info(cts, time_domain, time_domain_id, present_stage);
+
+	switch (time_domain) {
+	case VK_TIME_DOMAIN_PRESENT_STAGE_LOCAL_EXT:
+	case VK_TIME_DOMAIN_SWAPCHAIN_LOCAL_EXT:
+		return vk_convert_swapchain_timestamps_to_host(vk, time_domain, &swapchain, 1, in_out_timestamp);
+	default: return vk_convert_timestamps_to_host(vk, time_domain, 1, in_out_timestamp);
+	}
+}
+
+static VkResult
+convert_timestamp_from_host_ns(struct comp_target_swapchain *cts,
+                               VkTimeDomainEXT time_domain,
+                               uint64_t time_domain_id,
+                               VkPresentStageFlagsEXT present_stage,
+                               uint64_t *in_out_timestamp)
+{
+	struct vk_bundle *vk = get_vk(cts);
+
+	VkSwapchainCalibratedTimestampInfoEXT swapchain =
+	    make_calibrated_timestamp_info(cts, time_domain, time_domain_id, present_stage);
+
+	switch (time_domain) {
+	case VK_TIME_DOMAIN_PRESENT_STAGE_LOCAL_EXT:
+	case VK_TIME_DOMAIN_SWAPCHAIN_LOCAL_EXT:
+		return vk_convert_host_timestamps_to_swapchain(vk, time_domain, &swapchain, 1, in_out_timestamp);
+	default: return vk_convert_timestamps_from_host(vk, time_domain, 1, in_out_timestamp);
+	}
+}
+
+static void
+handle_past_presentation_timing(struct comp_target_swapchain *cts, const VkPastPresentationTimingEXT *timing)
+{
+	VkResult res;
+
+	struct comp_target_swapchain_frame_info *f = get_frame(cts, timing->presentId);
+	if (f->frame_id != timing->presentId) {
+		return;
+	}
+
+	VkPresentStageFlagsEXT stage = timing->pPresentStages[0].stage;
+	uint64_t timestamp = timing->pPresentStages[0].time;
+	if (timestamp == 0) {
+		return;
+	}
+
+	if (timing->timeDomain != CPU_TIME_DOMAIN) {
+		res = convert_timestamp_to_host_ns(cts, timing->timeDomain, timing->timeDomainId, stage, &timestamp);
+
+		if (res != VK_SUCCESS) {
+			return;
+		}
+	}
+
+	f->actual_present_time_ns = (int64_t)timestamp;
+	do_process_frame_info(cts, f);
+
+	// The driver may update the time domain id at any time.
+	if (timing->timeDomain == cts->present_timing.time_domain) {
+		cts->present_timing.time_domain_id = timing->timeDomainId;
+	}
+}
+
+static void
+do_update_timings_ext_present_timing(struct comp_target_swapchain *cts)
+{
+	struct vk_bundle *vk = get_vk(cts);
+
+	if (!cts->present_timing.use_for_info) {
+		return;
+	}
+
+	if (cts->swapchain.handle == VK_NULL_HANDLE) {
+		return;
+	}
+
+	VkPastPresentationTimingInfoEXT info = {
+	    .sType = VK_STRUCTURE_TYPE_PAST_PRESENTATION_TIMING_INFO_EXT,
+	    .pNext = NULL,
+	    .swapchain = cts->swapchain.handle,
+	};
+
+	// The results queue holds no more than this, so one call gets them all.
+	VkPresentStageTimeEXT stage_times[COMP_TARGET_SWAPCHAIN_NUM_PAST_FRAMES];
+	VkPastPresentationTimingEXT timings[COMP_TARGET_SWAPCHAIN_NUM_PAST_FRAMES];
+	for (uint32_t i = 0; i < COMP_TARGET_SWAPCHAIN_NUM_PAST_FRAMES; i++) {
+		timings[i] = (VkPastPresentationTimingEXT){
+		    .sType = VK_STRUCTURE_TYPE_PAST_PRESENTATION_TIMING_EXT,
+		    .presentStageCount = 1,
+		    .pPresentStages = &stage_times[i],
+		};
+	}
+
+	VkPastPresentationTimingPropertiesEXT properties = {
+	    .sType = VK_STRUCTURE_TYPE_PAST_PRESENTATION_TIMING_PROPERTIES_EXT,
+	    .pNext = NULL,
+	    .presentationTimingCount = COMP_TARGET_SWAPCHAIN_NUM_PAST_FRAMES,
+	    .pPresentationTimings = timings,
+	};
+
+	VkResult res = vk->vkGetPastPresentationTimingEXT( //
+	    vk->device,                                    //
+	    &info,                                         //
+	    &properties);                                  //
+	if (res != VK_SUCCESS && res != VK_INCOMPLETE) {
+		return;
+	}
+
+	for (uint32_t i = 0; i < properties.presentationTimingCount; i++) {
+		VkPastPresentationTimingEXT *timing = &properties.pPresentationTimings[i];
+		if (timing->presentId == 0 || timing->presentStageCount < 1) {
+			continue;
+		}
+
+		handle_past_presentation_timing(cts, timing);
+	}
+}
+#endif
+
 static void
 do_update_timings_google_display_timing(struct comp_target_swapchain *cts)
 {
 	struct vk_bundle *vk = get_vk(cts);
 
-	if (!vk->has_GOOGLE_display_timing) {
+	if (!vk->has_GOOGLE_display_timing || cts->present_timing.use_for_info) {
 		return;
 	}
 
@@ -659,6 +948,112 @@ create_vblank_event_thread(struct comp_target *ct)
 }
 #endif
 
+#ifdef VK_EXT_present_timing
+static bool
+check_swapchain_time_domains(struct comp_target_swapchain *cts)
+{
+	struct vk_bundle *vk = get_vk(cts);
+
+	VkTimeDomainEXT time_domains[8];
+	uint64_t time_domain_ids[ARRAY_SIZE(time_domains)];
+	VkSwapchainTimeDomainPropertiesEXT time_domain_properties = {
+	    .sType = VK_STRUCTURE_TYPE_SWAPCHAIN_TIME_DOMAIN_PROPERTIES_EXT,
+	    .timeDomainCount = ARRAY_SIZE(time_domains),
+	    .pTimeDomains = time_domains,
+	    .pTimeDomainIds = time_domain_ids,
+	};
+
+	VkResult ret =
+	    vk->vkGetSwapchainTimeDomainPropertiesEXT(vk->device, cts->swapchain.handle, &time_domain_properties, NULL);
+	if (ret != VK_SUCCESS && ret != VK_INCOMPLETE) {
+		COMP_ERROR(cts->base.c, "vkGetSwapchainTimeDomainPropertiesEXT: %s", vk_str_result(ret));
+		return false;
+	}
+
+	for (uint32_t i = 0; i < time_domain_properties.timeDomainCount; i++) {
+		if (time_domains[i] == CPU_TIME_DOMAIN) {
+			cts->present_timing.time_domain = CPU_TIME_DOMAIN;
+			cts->present_timing.time_domain_id = time_domain_ids[i];
+			return true;
+		}
+	}
+
+	for (uint32_t i = 0; i < time_domain_properties.timeDomainCount; i++) {
+		// Ticks, not nanoseconds.
+		if (time_domains[i] == VK_TIME_DOMAIN_DEVICE_EXT) {
+			continue;
+		}
+
+		for (uint32_t j = 0; j < vk->calibrated_time_domain_count; j++) {
+			if (time_domains[i] == vk->calibrated_time_domains[j]) {
+				cts->present_timing.time_domain = time_domains[i];
+				cts->present_timing.time_domain_id = time_domain_ids[i];
+				return true;
+			}
+		}
+	}
+
+	return false;
+}
+
+static void
+init_present_timing_frame_interval(struct comp_target_swapchain *cts)
+{
+	struct vk_bundle *vk = get_vk(cts);
+
+	VkSwapchainTimingPropertiesEXT timing_props = {
+	    .sType = VK_STRUCTURE_TYPE_SWAPCHAIN_TIMING_PROPERTIES_EXT,
+	    .pNext = NULL,
+	};
+
+	cts->present_timing.frame_interval_ns = cts->base.c->frame_interval_ns;
+
+	VkResult ret = vk->vkGetSwapchainTimingPropertiesEXT(vk->device, cts->swapchain.handle, &timing_props, NULL);
+	if (ret != VK_SUCCESS || timing_props.refreshDuration == 0) {
+		return;
+	}
+
+	cts->present_timing.frame_interval_ns = (int64_t)timing_props.refreshDuration;
+
+	if (time_is_within_half_ms(cts->base.c->frame_interval_ns, cts->present_timing.frame_interval_ns)) {
+		COMP_DEBUG(
+		    cts->base.c, "Updating compositor frame interval from %" PRIu64 " (%f Hz) to %" PRIu64 " (%f Hz)",
+		    cts->base.c->frame_interval_ns, 1000. * 1000. * 1000. / (float)cts->base.c->frame_interval_ns,
+		    cts->present_timing.frame_interval_ns,
+		    1000. * 1000. * 1000. / (float)cts->present_timing.frame_interval_ns);
+
+		cts->base.c->frame_interval_ns = cts->present_timing.frame_interval_ns;
+	}
+}
+
+static void
+init_present_timing(struct comp_target_swapchain *cts, bool use_present_timing)
+{
+	struct vk_bundle *vk = get_vk(cts);
+
+	cts->present_timing.use_for_target_time = false;
+	cts->present_timing.use_for_info = false;
+
+	if (!use_present_timing) {
+		return;
+	}
+
+	init_present_timing_frame_interval(cts);
+	cts->present_timing.use_for_info = check_swapchain_time_domains(cts);
+
+	if (cts->present_timing.use_for_info) {
+		VkResult ret = vk->vkSetSwapchainPresentTimingQueueSizeEXT(vk->device, cts->swapchain.handle,
+		                                                           COMP_TARGET_SWAPCHAIN_NUM_PAST_FRAMES);
+		if (ret != VK_SUCCESS) {
+			COMP_ERROR(cts->base.c, "vkSetSwapchainPresentTimingQueueSizeEXT: %s", vk_str_result(ret));
+			cts->present_timing.use_for_info = false;
+		}
+	}
+
+	cts->present_timing.use_for_target_time = cts->present_timing.use_for_info;
+}
+#endif
+
 static void
 target_fini_semaphores(struct comp_target_swapchain *cts)
 {
@@ -810,6 +1205,14 @@ comp_target_swapchain_create_images(struct comp_target *ct,
 	// Get the caps first.
 	VkSurfaceCapabilitiesKHR surface_caps = info.caps;
 
+#ifdef VK_EXT_present_timing
+	// Save the present timing surface caps.
+	cts->surface.present_timing_caps = info.present_timing_surface_caps;
+	cts->surface.present_timing_caps.presentAtAbsoluteTimeSupported &= vk->features.present_timing.at_absolute_time;
+	cts->surface.present_timing_supported =
+	    vk->features.present_timing.get_present_timing && info.present_timing_surface_caps.presentTimingSupported;
+#endif
+
 	// Now we can free the info.
 	vk_surface_info_destroy(&info);
 
@@ -877,10 +1280,28 @@ comp_target_swapchain_create_images(struct comp_target *ct,
 	    .oldSwapchain = old_swapchain_handle,
 	};
 
-#if defined(VK_KHR_present_id2) && defined(VK_KHR_present_wait2)
-	if (cts->surface.present_id2_supported && cts->surface.present_wait2_supported) {
+#ifdef VK_KHR_present_id2
+	if (cts->surface.present_id2_supported &&
+	    (cts->surface.present_wait2_supported || cts->surface.present_timing_supported)) {
 		swapchain_info.flags |= VK_SWAPCHAIN_CREATE_PRESENT_ID_2_BIT_KHR;
-		swapchain_info.flags |= VK_SWAPCHAIN_CREATE_PRESENT_WAIT_2_BIT_KHR;
+#ifdef VK_KHR_present_wait2
+		if (cts->surface.present_wait2_supported) {
+			swapchain_info.flags |= VK_SWAPCHAIN_CREATE_PRESENT_WAIT_2_BIT_KHR;
+		}
+#endif
+	}
+#endif
+
+#ifdef VK_EXT_present_timing
+	// Only where it's used, as Mesa ignores VK_GOOGLE_display_timing on swapchains with this flag.
+	bool use_present_timing =
+	    use_display_timing_if_available && cts->present_mode == VK_PRESENT_MODE_FIFO_KHR &&
+	    cts->surface.present_timing_supported && cts->surface.present_id2_supported &&
+	    cts->surface.present_timing_caps.presentAtAbsoluteTimeSupported &&
+	    (cts->surface.present_timing_caps.presentStageQueries & VK_PRESENT_STAGE_IMAGE_FIRST_PIXEL_OUT_BIT_EXT) &&
+	    vk->has_calibrated_cpu_time;
+	if (use_present_timing) {
+		swapchain_info.flags |= VK_SWAPCHAIN_CREATE_PRESENT_TIMING_BIT_EXT;
 	}
 #endif
 
@@ -938,6 +1359,10 @@ comp_target_swapchain_create_images(struct comp_target *ct,
 	} else {
 		COMP_INFO(ct->c, "Not using vblank event thread!");
 	}
+#endif
+
+#ifdef VK_EXT_present_timing
+	init_present_timing(cts, use_present_timing);
 #endif
 
 	ensure_pacer(cts, use_display_timing_if_available);
@@ -1023,6 +1448,38 @@ comp_target_swapchain_present(struct comp_target *ct,
 	    .pImageIndices = &index,
 	};
 
+	bool use_google_target_time = true;
+
+#ifdef VK_EXT_present_timing
+	VkPresentTimingInfoEXT times_ext = {
+	    .sType = VK_STRUCTURE_TYPE_PRESENT_TIMING_INFO_EXT,
+	    .flags = VK_PRESENT_TIMING_INFO_PRESENT_AT_NEAREST_REFRESH_CYCLE_BIT_EXT,
+	    .targetTime = cts->present_timing.use_for_target_time ? desired_present_time_ns : 0,
+	    .timeDomainId = cts->present_timing.time_domain_id,
+	    .presentStageQueries = VK_PRESENT_STAGE_IMAGE_FIRST_PIXEL_OUT_BIT_EXT,
+	    .targetTimeDomainPresentStage = VK_PRESENT_STAGE_IMAGE_FIRST_PIXEL_OUT_BIT_EXT,
+	};
+
+	VkPresentTimingsInfoEXT timings_ext = {
+	    .sType = VK_STRUCTURE_TYPE_PRESENT_TIMINGS_INFO_EXT,
+	    .swapchainCount = 1,
+	    .pTimingInfos = &times_ext,
+	};
+
+	if (times_ext.targetTime != 0 && cts->present_timing.time_domain != CPU_TIME_DOMAIN &&
+	    convert_timestamp_from_host_ns(cts, cts->present_timing.time_domain, cts->present_timing.time_domain_id,
+	                                   VK_PRESENT_STAGE_IMAGE_FIRST_PIXEL_OUT_BIT_EXT,
+	                                   &times_ext.targetTime) != VK_SUCCESS) {
+		times_ext.targetTime = 0;
+	}
+
+	if (cts->present_timing.use_for_info) {
+		vk_append_to_pnext_chain((VkBaseInStructure *)&present_info, (VkBaseInStructure *)&timings_ext);
+	}
+
+	use_google_target_time = times_ext.targetTime == 0;
+#endif
+
 #ifdef VK_GOOGLE_display_timing
 	VkPresentTimeGOOGLE times = {
 	    .presentID = (uint32_t)cts->current_frame_id,
@@ -1035,7 +1492,7 @@ comp_target_swapchain_present(struct comp_target *ct,
 	    .pTimes = &times,
 	};
 
-	if (vk->has_GOOGLE_display_timing) {
+	if (use_google_target_time && vk->has_GOOGLE_display_timing) {
 		vk_append_to_pnext_chain((VkBaseInStructure *)&present_info, (VkBaseInStructure *)&timings);
 	}
 #endif
@@ -1060,7 +1517,8 @@ comp_target_swapchain_present(struct comp_target *ct,
 #endif
 
 #ifdef VK_KHR_present_id2
-	if (cts->surface.present_id2_supported && cts->surface.present_wait2_supported) {
+	if (cts->surface.present_id2_supported &&
+	    (cts->surface.present_wait2_supported || cts->present_timing.use_for_info)) {
 		vk_append_to_pnext_chain((VkBaseInStructure *)&present_info, (VkBaseInStructure *)&vk_present_id2);
 	} else
 #endif
@@ -1090,6 +1548,17 @@ comp_target_swapchain_present(struct comp_target *ct,
 			os_thread_helper_signal_locked(&cts->vblank.event_thread);
 		}
 		os_thread_helper_unlock(&cts->vblank.event_thread);
+	}
+#endif
+
+#ifdef VK_EXT_present_timing
+	if (cts->present_timing.use_for_info) {
+		struct comp_target_swapchain_frame_info *f = get_frame(cts, present_id);
+		f->frame_id = present_id;
+		f->desired_present_time_ns = desired_present_time_ns;
+		f->actual_present_time_ns = 0;
+		f->gpu_end_ns = 0;
+		f->processed = false;
 	}
 #endif
 
@@ -1239,6 +1708,9 @@ comp_target_swapchain_update_timings(struct comp_target *ct)
 
 	struct comp_target_swapchain *cts = (struct comp_target_swapchain *)ct;
 
+#ifdef VK_EXT_present_timing
+	do_update_timings_ext_present_timing(cts);
+#endif
 	do_update_timings_google_display_timing(cts);
 	do_update_timings_vblank_thread(cts);
 
@@ -1254,6 +1726,16 @@ comp_target_swapchain_info_gpu(
 	struct comp_target_swapchain *cts = (struct comp_target_swapchain *)ct;
 
 	u_pc_info_gpu(cts->upc, frame_id, gpu_start_ns, gpu_end_ns, when_ns);
+
+#ifdef VK_EXT_present_timing
+	if (cts->present_timing.use_for_info) {
+		struct comp_target_swapchain_frame_info *f = get_frame(cts, (uint64_t)frame_id);
+		if (f->frame_id == (uint64_t)frame_id) {
+			f->gpu_end_ns = gpu_end_ns;
+			do_process_frame_info(cts, f);
+		}
+	}
+#endif
 }
 
 
