@@ -108,7 +108,8 @@ ensure_pacer(struct comp_target_swapchain *cts, bool use_display_timing_if_avail
 	struct vk_bundle *vk = get_vk(cts);
 
 	int64_t now_ns = os_monotonic_get_ns();
-	if (cts->upc == NULL && use_display_timing_if_available && vk->has_GOOGLE_display_timing) {
+	if (cts->upc == NULL && use_display_timing_if_available &&
+	    (vk->has_GOOGLE_display_timing || cts->present_timing.use_for_info)) {
 		struct u_pc_display_timing_config config = u_pc_display_timing_get_default_config();
 		u_pc_display_timing_create(cts->base.c->frame_interval_ns, &config, &cts->upc);
 	} else if (cts->upc == NULL) {
