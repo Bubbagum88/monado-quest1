@@ -139,6 +139,27 @@ convert_timestamps(struct vk_bundle *vk,
  */
 
 XRT_CHECK_RESULT VkResult
+vk_get_calibrateable_time_domains(struct vk_bundle *vk, uint32_t *in_out_count, VkTimeDomainEXT *out_domains)
+{
+#ifdef VK_KHR_calibrated_timestamps
+	if (vk->has_KHR_calibrated_timestamps) {
+		return vk->vkGetPhysicalDeviceCalibrateableTimeDomainsKHR(vk->physical_device, in_out_count,
+		                                                          out_domains);
+	} else
+#endif
+#ifdef VK_EXT_calibrated_timestamps
+	    if (vk->has_EXT_calibrated_timestamps) {
+		return vk->vkGetPhysicalDeviceCalibrateableTimeDomainsEXT(vk->physical_device, in_out_count,
+		                                                          out_domains);
+	} else
+#endif
+	{
+		VK_ERROR(vk, "VK_{EXT,KHR}_calibrated_timestamps not enabled");
+		return VK_ERROR_EXTENSION_NOT_PRESENT;
+	}
+}
+
+XRT_CHECK_RESULT VkResult
 vk_convert_device_timestamps_to_host_ns(struct vk_bundle *vk, uint32_t count, uint64_t *in_out_timestamps)
 {
 	VkResult ret;
