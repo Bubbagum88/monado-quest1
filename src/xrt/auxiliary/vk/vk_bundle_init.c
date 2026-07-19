@@ -976,6 +976,27 @@ vk_create_device(struct vk_bundle *vk,
 	// Fill in has_* fields based on the extension list.
 	fill_in_has_device_extensions(vk, device_ext_list);
 
+	// Get and cache calibrateable time domains.
+	vk->calibrated_time_domain_count = 0;
+	if (vk->has_EXT_calibrated_timestamps || vk->has_KHR_calibrated_timestamps) {
+		uint32_t count = ARRAY_SIZE(vk->calibrated_time_domains);
+		ret = vk_get_calibrateable_time_domains(vk, &count, vk->calibrated_time_domains);
+		if (ret == VK_SUCCESS || ret == VK_INCOMPLETE) {
+			vk->calibrated_time_domain_count = count;
+		} else {
+			VK_WARN(vk, "vk_get_calibrateable_time_domains: %s", vk_str_result(ret));
+		}
+	}
+
+	// Check if CPU time domain is calibrateable.
+	vk->has_calibrated_cpu_time = false;
+	for (uint32_t i = 0; i < vk->calibrated_time_domain_count; i++) {
+		if (vk->calibrated_time_domains[i] == CPU_TIME_DOMAIN) {
+			vk->has_calibrated_cpu_time = true;
+			break;
+		}
+	}
+
 
 	/*
 	 * Features
