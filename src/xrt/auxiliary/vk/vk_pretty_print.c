@@ -730,6 +730,20 @@ vk_str_display_plane_alpha_flag_bits_or_null(VkDisplayPlaneAlphaFlagBitsKHR bits
 }
 #endif
 
+#ifdef VK_EXT_present_timing
+XRT_CHECK_RESULT const char *
+vk_str_present_stage_flag_bits_or_null(VkPresentStageFlagBitsEXT bits)
+{
+	switch (bits) {
+		ENUM_TO_STR(VK_PRESENT_STAGE_QUEUE_OPERATIONS_END_BIT_EXT);
+		ENUM_TO_STR(VK_PRESENT_STAGE_REQUEST_DEQUEUED_BIT_EXT);
+		ENUM_TO_STR(VK_PRESENT_STAGE_IMAGE_FIRST_PIXEL_OUT_BIT_EXT);
+		ENUM_TO_STR(VK_PRESENT_STAGE_IMAGE_FIRST_PIXEL_VISIBLE_BIT_EXT);
+	default: return NULL;
+	}
+}
+#endif
+
 
 /*
  *
@@ -803,4 +817,7 @@ PP_FLAG_BITS_OR_HEX(composite_alpha_flag_bits, VkCompositeAlphaFlagBitsKHR, "VK_
 PP_FLAG_BITS_OR_HEX(surface_transform_flag_bits, VkSurfaceTransformFlagBitsKHR, "VK_SURFACE_TRANSFORM")
 #ifdef VK_KHR_display
 PP_FLAG_BITS_OR_HEX(display_plane_alpha_flag_bits, VkDisplayPlaneAlphaFlagBitsKHR, "VK_DISPLAY_PLANE_ALPHA")
+#endif
+#ifdef VK_EXT_present_timing
+PP_FLAG_BITS_OR_HEX(present_stage_flag_bits, VkPresentStageFlagBitsEXT, "VK_PRESENT_STAGE")
 #endif

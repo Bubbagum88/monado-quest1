@@ -127,6 +127,11 @@ XRT_CHECK_RESULT const char *
 vk_str_display_plane_alpha_flag_bits_or_null(VkDisplayPlaneAlphaFlagBitsKHR bits);
 #endif // VK_KHR_display
 
+#ifdef VK_EXT_present_timing
+XRT_CHECK_RESULT const char *
+vk_str_present_stage_flag_bits_or_null(VkPresentStageFlagBitsEXT bits);
+#endif // VK_EXT_present_timing
+
 /*!
  * @}
  */
@@ -155,6 +160,9 @@ VK_STR_FLAG_BITS_NO_NULL(vk_str_surface_transform_flag_bits, VkSurfaceTransformF
 #ifdef VK_KHR_display
 VK_STR_FLAG_BITS_NO_NULL(vk_str_display_plane_alpha_flag_bits, VkDisplayPlaneAlphaFlagBitsKHR, "DISPLAY PLANE ALPHA")
 #endif // VK_KHR_display
+#ifdef VK_EXT_present_timing
+VK_STR_FLAG_BITS_NO_NULL(vk_str_present_stage_flag_bits, VkPresentStageFlagBitsEXT, "PRESENT STAGE")
+#endif // VK_EXT_present_timing
 
 #undef VK_STR_FLAG_BITS_NO_NULL
 #undef VK_STR_NO_NULL
@@ -224,6 +232,11 @@ vk_pp_surface_transform_flag_bits(u_pp_delegate_t dg, VkSurfaceTransformFlagBits
 void
 vk_pp_display_plane_alpha_flag_bits(u_pp_delegate_t dg, VkDisplayPlaneAlphaFlagBitsKHR bits);
 #endif // VK_KHR_display
+
+#ifdef VK_EXT_present_timing
+void
+vk_pp_present_stage_flag_bits(u_pp_delegate_t dg, VkPresentStageFlagBitsEXT bits);
+#endif // VK_EXT_present_timing
 
 /*!
  * @}
