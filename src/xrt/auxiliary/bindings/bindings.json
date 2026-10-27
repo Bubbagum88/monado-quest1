@@ -4111,6 +4111,43 @@
 			}
 		},
 
+		"/interaction_profiles/mndx/pimax_p3c_mndx": {
+			"title": "Pimax P3C Headset",
+			"type": "tracked_hmd",
+			"monado_device": "XRT_DEVICE_PIMAX_P3C",
+			"extension": "MNDX_pimax_p3c_interaction",
+			"extended_by": [],
+			"subaction_paths": [
+				"/user/head"
+			],
+			"subpaths": {
+				"/input/system": {
+					"type": "button",
+					"localized_name": "System",
+					"components": ["click"],
+					"monado_bindings": {
+						"click": "XRT_INPUT_PIMAX_P3C_SYSTEM_CLICK"
+					}
+				},
+				"/input/volume_up": {
+					"type": "button",
+					"localized_name": "Volume Up",
+					"components": ["click"],
+					"monado_bindings": {
+						"click": "XRT_INPUT_PIMAX_P3C_VOLUME_UP_CLICK"
+					}
+				},
+				"/input/volume_down": {
+					"type": "button",
+					"localized_name": "Volume Down",
+					"components": ["click"],
+					"monado_bindings": {
+						"click": "XRT_INPUT_PIMAX_P3C_VOLUME_DOWN_CLICK"
+					}
+				}
+			}
+		},
+
 		"/interaction_profiles/mnd/contactglove2_mnd": {
 			"title": "ContactGlove2",
 			"type": "tracked_controller",
