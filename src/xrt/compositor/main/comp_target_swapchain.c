@@ -1051,7 +1051,8 @@ init_present_timing(struct comp_target_swapchain *cts, bool use_present_timing)
 		}
 	}
 
-	cts->present_timing.use_for_target_time = cts->present_timing.use_for_info;
+	cts->present_timing.use_for_target_time =
+	    cts->present_timing.use_for_info && cts->surface.present_timing_caps.presentAtAbsoluteTimeSupported;
 }
 #endif
 
@@ -1298,7 +1299,6 @@ comp_target_swapchain_create_images(struct comp_target *ct,
 	bool use_present_timing =
 	    use_display_timing_if_available && cts->present_mode == VK_PRESENT_MODE_FIFO_KHR &&
 	    cts->surface.present_timing_supported && cts->surface.present_id2_supported &&
-	    cts->surface.present_timing_caps.presentAtAbsoluteTimeSupported &&
 	    (cts->surface.present_timing_caps.presentStageQueries & VK_PRESENT_STAGE_IMAGE_FIRST_PIXEL_OUT_BIT_EXT) &&
 	    vk->has_calibrated_cpu_time;
 	if (use_present_timing) {
