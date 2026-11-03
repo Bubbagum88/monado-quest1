@@ -98,6 +98,15 @@ destroy_old(struct comp_target_swapchain *cts, VkSwapchainKHR old)
 	}
 }
 
+static bool
+use_google_display_timing_for_info(struct comp_target_swapchain *cts)
+{
+	struct vk_bundle *vk = get_vk(cts);
+
+	return vk->has_GOOGLE_display_timing && !cts->present_timing.use_for_info &&
+	       cts->timing_usage != COMP_TARGET_USE_PRESENT_TIMING_IF_AVAILABLE;
+}
+
 /*!
  * Only the first call creates the pacer, so a failed first swapchain creation
  * locks in a pacer picked without any swapchain properties.
@@ -105,11 +114,9 @@ destroy_old(struct comp_target_swapchain *cts, VkSwapchainKHR old)
 static void
 ensure_pacer(struct comp_target_swapchain *cts, bool use_display_timing_if_available)
 {
-	struct vk_bundle *vk = get_vk(cts);
-
 	int64_t now_ns = os_monotonic_get_ns();
 	if (cts->upc == NULL && use_display_timing_if_available &&
-	    (vk->has_GOOGLE_display_timing || cts->present_timing.use_for_info)) {
+	    (use_google_display_timing_for_info(cts) || cts->present_timing.use_for_info)) {
 		struct u_pc_display_timing_config config = u_pc_display_timing_get_default_config();
 		u_pc_display_timing_create(cts->base.c->frame_interval_ns, &config, &cts->upc);
 	} else if (cts->upc == NULL) {
@@ -690,7 +697,7 @@ do_update_timings_google_display_timing(struct comp_target_swapchain *cts)
 {
 	struct vk_bundle *vk = get_vk(cts);
 
-	if (!vk->has_GOOGLE_display_timing || cts->present_timing.use_for_info) {
+	if (!use_google_display_timing_for_info(cts)) {
 		return;
 	}
 
@@ -1122,7 +1129,7 @@ comp_target_swapchain_create_images(struct comp_target *ct,
 
 	// Some platforms really don't like the pacing_compositor code.
 	bool use_display_timing_if_available =
-	    debug_get_bool_option_use_display_timing() && cts->timing_usage == COMP_TARGET_USE_DISPLAY_IF_AVAILABLE;
+	    debug_get_bool_option_use_display_timing() && cts->timing_usage != COMP_TARGET_FORCE_FAKE_DISPLAY_TIMING;
 
 	// Free old image views.
 	destroy_image_views(cts);

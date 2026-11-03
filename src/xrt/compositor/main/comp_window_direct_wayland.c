@@ -508,7 +508,7 @@ comp_window_direct_wayland_create(struct comp_compositor *c)
 {
 	struct comp_window_direct_wayland *w = U_TYPED_CALLOC(struct comp_window_direct_wayland);
 
-	comp_target_swapchain_init_and_set_fnptrs(&w->base, COMP_TARGET_FORCE_FAKE_DISPLAY_TIMING);
+	comp_target_swapchain_init_and_set_fnptrs(&w->base, COMP_TARGET_USE_PRESENT_TIMING_IF_AVAILABLE);
 
 	w->base.base.name = "wayland-direct";
 	w->base.display = VK_NULL_HANDLE;

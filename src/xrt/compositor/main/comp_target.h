@@ -52,6 +52,8 @@ enum comp_target_display_timing_usage
 {
 	COMP_TARGET_FORCE_FAKE_DISPLAY_TIMING = 0,
 	COMP_TARGET_USE_DISPLAY_IF_AVAILABLE = 1,
+	//! Use display timing only with feedback from VK_EXT_present_timing.
+	COMP_TARGET_USE_PRESENT_TIMING_IF_AVAILABLE = 2,
 };
 
 /*!
