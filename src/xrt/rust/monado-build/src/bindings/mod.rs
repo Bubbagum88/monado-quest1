@@ -3,6 +3,7 @@
 
 mod config_dir;
 mod overrides;
+mod serde;
 mod umbrella_header;
 
 use crate::bindings::overrides::ApplyMonadoOverrides;
@@ -48,7 +49,12 @@ pub fn generate_bindings() {
     let config_dir = ConfigDir::default();
     let found_config_dir = config_dir.clone();
 
-    let builder = bindgen::Builder::default()
+    let mut builder = bindgen::Builder::default();
+    if env::var_os("CARGO_FEATURE_SERDE").is_some() {
+        builder = builder.parse_callbacks(Box::new(serde::SerdeDerives));
+    }
+
+    builder = builder
         .header(header.to_str().unwrap())
         .clang_args(&args)
         // Monado headers
