@@ -277,13 +277,17 @@ ipc_send_handles(
 		CloseHandle(client_process);
 		return XRT_ERROR_IPC_FAILURE;
 	}
-	CloseHandle(client_process);
 
 	std::vector<int64_t> wire(handle_count);
 	for (uint32_t i = 0; i < handle_count; i++) {
 		wire[i] = handle_to_wire(copies[i]);
 	}
-	return ipc_send(imc, wire.data(), wire.size() * sizeof(*wire.data()));
+	xret = ipc_send(imc, wire.data(), wire.size() * sizeof(*wire.data()));
+	if (xret != XRT_SUCCESS && duplicate) {
+		close_handles(imc, client_process, copies.data(), handle_count);
+	}
+	CloseHandle(client_process);
+	return xret;
 }
 
 
