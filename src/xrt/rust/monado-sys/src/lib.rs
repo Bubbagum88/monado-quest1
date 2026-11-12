@@ -15,4 +15,5 @@ mod bindings {
 }
 pub use bindings::*;
 
+pub mod logging;
 pub mod math;
