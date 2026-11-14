@@ -47,6 +47,9 @@
 
 DEBUG_GET_ONCE_BOOL_OPTION(relaxed, "IPC_RELAXED_CONNECTION_SECURITY", false)
 
+// FILE_GENERIC_READ and FILE_GENERIC_WRITE, without FILE_CREATE_PIPE_INSTANCE.
+#define PIPE_READ_WRITE "0x12019b"
+
 
 /*
  *
@@ -87,6 +90,38 @@ get_pipe_server_pid(const char *pipe_name)
 }
 
 static bool
+get_elevated_sddl(char *out, size_t size)
+{
+	// The service must be in Administrators to create more instances under this ACL.
+	BYTE admins[SECURITY_MAX_SID_SIZE];
+	DWORD len = sizeof(admins);
+	BOOL is_admin = FALSE;
+	if (!CreateWellKnownSid(WinBuiltinAdministratorsSid, NULL, admins, &len) ||
+	    !CheckTokenMembership(NULL, admins, &is_admin) || !is_admin) {
+		return false;
+	}
+
+	HANDLE token = GetCurrentProcessToken();
+	union {
+		TOKEN_USER user;
+		uint8_t buffer[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE];
+	} u{};
+	char *sid = NULL;
+	bool ok =
+	    GetTokenInformation(token, TokenUser, &u, sizeof(u), &len) && ConvertSidToStringSidA(u.user.User.Sid, &sid);
+	if (ok) {
+		// Administrators: full control. Owner and this user: read/write, no creating pipe instances.
+		snprintf(out, size, "D:(A;;GA;;;BA)(A;;" PIPE_READ_WRITE ";;;OW)(A;;" PIPE_READ_WRITE ";;;%s)", sid);
+	} else {
+		DWORD err = GetLastError();
+		U_LOG_E("Getting the service user's SID failed: %lu %s", err, ipc_winerror(err));
+	}
+
+	LocalFree(sid);
+	return ok;
+}
+
+static bool
 create_pipe_instance(struct ipc_server_mainloop *ml, bool first)
 {
 	SECURITY_ATTRIBUTES sa{};
@@ -108,6 +143,13 @@ create_pipe_instance(struct ipc_server_mainloop *ml, bool first)
 	    TEXT("(A;OICI;GRGWGX;;;AU)") // Authenticated user: read/write/execute
 	    TEXT("(A;OICI;GA;;;BA)");    // Administrator: full control
 
+	bool relaxed = debug_get_bool_option_relaxed();
+	char elevated[256];
+	bool use_elevated = !relaxed && get_elevated_sddl(elevated, sizeof(elevated));
+	if (use_elevated) {
+		str = elevated;
+	}
+
 	BOOL bret = ConvertStringSecurityDescriptorToSecurityDescriptor( //
 	    str,                                                         // StringSecurityDescriptor
 	    SDDL_REVISION_1,                                             // StringSDRevision
@@ -119,11 +161,10 @@ create_pipe_instance(struct ipc_server_mainloop *ml, bool first)
 		U_LOG_E("ConvertStringSecurityDescriptorToSecurityDescriptor: %lu %s", err, ERROR_STR(buffer, err));
 	}
 
-	LPSECURITY_ATTRIBUTES lpsa = nullptr;
-	if (debug_get_bool_option_relaxed()) {
+	if (relaxed) {
 		U_LOG_W("Using relax security permissions on pipe");
-		lpsa = &sa;
 	}
+	LPSECURITY_ATTRIBUTES lpsa = relaxed || use_elevated ? &sa : nullptr;
 
 	DWORD dwOpenMode = PIPE_ACCESS_DUPLEX;
 	DWORD dwPipeMode = PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_NOWAIT | PIPE_REJECT_REMOTE_CLIENTS;
