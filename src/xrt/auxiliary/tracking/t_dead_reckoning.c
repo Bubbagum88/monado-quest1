@@ -39,7 +39,7 @@ t_apply_dead_reckoning(struct m_ff_vec3_f32 *gyro_ff,
 	int i = 0;
 	uint64_t imu_ts = UINT64_MAX;
 	while (m_ff_vec3_f32_get_timestamp(gyro_ff, i, &imu_ts)) {
-		if ((int64_t)imu_ts < base_rel_ts) {
+		if ((int64_t)imu_ts <= base_rel_ts) {
 			i--; // Back to the oldest newer-than-SLAM IMU index (or -1)
 			break;
 		}
