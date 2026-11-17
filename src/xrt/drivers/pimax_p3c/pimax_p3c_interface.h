@@ -46,7 +46,7 @@ pimax_p3c_hid_has_faceplate(struct pimax_p3c_hid *hid);
  * The head device, created once the displays have had time to come up. It takes @p hid and @p tracker and destroys
  * them with itself.
  *
- * The head pose is that of @p tracker. Without one the head is not tracked.
+ * The head pose is that of @p tracker. Without one the board's IMU tracks the head's rotation.
  */
 struct xrt_device *
 pimax_p3c_hmd_create(struct pimax_p3c_hid *hid, struct xrt_device *tracker);

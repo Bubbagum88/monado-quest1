@@ -16,6 +16,7 @@ extern "C" {
 #endif
 
 
+struct xrt_space_relation;
 struct pimax_p3c_optics;
 struct pimax_p3c_hid;
 
@@ -63,6 +64,16 @@ pimax_p3c_hid_get_ipd(struct pimax_p3c_hid *hid);
 //! @ref pimax_p3c_button bits.
 uint32_t
 pimax_p3c_hid_get_buttons(struct pimax_p3c_hid *hid);
+
+//! Starts fusing the IMU's samples into an orientation, call before pimax_p3c_hid_get_orientation().
+void
+pimax_p3c_hid_start_orientation(struct pimax_p3c_hid *hid);
+
+//! Predicted for the time given. Once the samples stop coming, the last orientation, no longer flagged as tracked.
+void
+pimax_p3c_hid_get_orientation(struct pimax_p3c_hid *hid,
+                              int64_t at_timestamp_ns,
+                              struct xrt_space_relation *out_relation);
 
 
 #ifdef __cplusplus

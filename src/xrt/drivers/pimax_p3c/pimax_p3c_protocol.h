@@ -94,6 +94,11 @@ struct pimax_p3c_hmd_status_report
 
 static_assert(sizeof(struct pimax_p3c_hmd_status_report) == PIMAX_P3C_REPORT_SIZE, "bad struct size");
 
+//! Measured: two samples per report from a ~993 Hz sensor.
+#define PIMAX_P3C_IMU_REPORT_RATE_HZ 496.0
+#define PIMAX_P3C_IMU_ACCEL_COUNTS_PER_G 2048.0
+#define PIMAX_P3C_IMU_GYRO_COUNTS_PER_DEG 16.384
+
 // Lens separation as the motors report it.
 #define PIMAX_P3C_IPD_UNIT_METERS 0.00001f
 #define PIMAX_P3C_IPD_MIN 5000

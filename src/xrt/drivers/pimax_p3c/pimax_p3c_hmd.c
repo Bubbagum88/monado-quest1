@@ -13,7 +13,6 @@
 #include "os/os_time.h"
 
 #include "math/m_mathinclude.h"
-#include "math/m_space.h"
 
 #include "util/u_debug.h"
 #include "util/u_device.h"
@@ -60,7 +59,7 @@ struct pimax_p3c_hmd
 
 	const struct pimax_p3c_optics *optics;
 
-	//! NULL if the head is not tracked.
+	//! NULL if only the board's IMU tracks the head.
 	struct xrt_device *tracker;
 
 	enum u_logging_level log_level;
@@ -125,7 +124,7 @@ pimax_p3c_hmd_get_tracked_pose(struct xrt_device *xdev,
 	}
 
 	if (hmd->tracker == NULL) {
-		m_space_relation_ident(out_relation);
+		pimax_p3c_hid_get_orientation(hmd->hid, at_timestamp_ns, out_relation);
 		return XRT_SUCCESS;
 	}
 
@@ -339,7 +338,9 @@ pimax_p3c_hmd_create(struct pimax_p3c_hid *hid, struct xrt_device *tracker)
 		hmd->base.supported.orientation_tracking = tracker->supported.orientation_tracking;
 		hmd->base.supported.position_tracking = tracker->supported.position_tracking;
 	} else {
-		PIMAX_P3C_WARN(hmd, "No tracker, the head pose is fixed.");
+		pimax_p3c_hid_start_orientation(hid);
+		hmd->base.supported.orientation_tracking = true;
+		PIMAX_P3C_WARN(hmd, "No tracker, the head is tracked in rotation only.");
 	}
 
 	u_var_add_root(hmd, hmd->base.str, true);

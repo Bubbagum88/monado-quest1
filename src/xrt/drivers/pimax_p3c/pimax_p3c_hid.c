@@ -14,6 +14,13 @@
 #include "os/os_threading.h"
 #include "os/os_time.h"
 
+#include "math/m_api.h"
+#include "math/m_clock_tracking.h"
+#include "math/m_imu_3dof.h"
+#include "math/m_mathinclude.h"
+#include "math/m_relation_history.h"
+#include "math/m_vec3.h"
+
 #include "util/u_debug.h"
 #include "util/u_logging.h"
 #include "util/u_misc.h"
@@ -55,6 +62,13 @@ DEBUG_GET_ONCE_NUM_OPTION(pimax_p3c_display_sleep_ms, "PIMAX_P3C_DISPLAY_SLEEP_M
 #define PIMAX_P3C_OPEN_RETRY_MS 250
 
 #define PIMAX_P3C_REPLY_TIMEOUT_MS 250
+
+#define PIMAX_P3C_IMU_STILL_RAD_S 0.05f
+//! Largest gyro spread over a still second that counts as lying at rest.
+#define PIMAX_P3C_IMU_REST_SPREAD_RAD_S 0.0125f
+#define PIMAX_P3C_IMU_STILL_SAMPLES 1000
+#define PIMAX_P3C_IMU_STALE_MS 100
+#define PIMAX_P3C_IMU_CLOCK_SETTLE_REPORTS 250
 
 static const struct pimax_p3c_model models[] = {
     {
@@ -103,6 +117,36 @@ struct pimax_p3c_hid
 	char serial[XRT_DEVICE_NAME_LEN];
 
 	bool has_faceplate;
+
+	//! Only the board thread touches this once fusing is set, the history locks itself.
+	struct
+	{
+		xrt_atomic_s32_t fusing;
+
+		struct m_imu_3dof fusion;
+
+		struct m_relation_history *relation_hist;
+
+		struct
+		{
+			uint32_t still_samples;
+			struct xrt_vec3 min;
+			struct xrt_vec3 max;
+			bool estimated;
+			float spread;
+		} gyro_bias;
+
+		struct
+		{
+			struct m_clock_bit_extender device;
+			time_duration_ns device2mono;
+			uint32_t report_count;
+			//! Device clock.
+			timepoint_ns last_fusion_ns;
+			//! Monotonic clock.
+			timepoint_ns last_pose_ns;
+		} clock;
+	} imu;
 
 	enum u_logging_level log_level;
 };
@@ -221,6 +265,145 @@ send_heartbeat(struct pimax_p3c_hid *hid)
 
 /*
  *
+ * IMU.
+ *
+ */
+
+/*!
+ * @ref m_imu_3dof only estimates the gyro bias when asked. The bias is the size
+ * of a slow head movement, so stillness is judged by how little the readings vary.
+ */
+static void
+request_gyro_bias_when_still(struct pimax_p3c_hid *hid, const struct xrt_vec3 *gyro)
+{
+	struct xrt_vec3 *min = &hid->imu.gyro_bias.min;
+	struct xrt_vec3 *max = &hid->imu.gyro_bias.max;
+
+	if (m_vec3_len(*gyro) >= PIMAX_P3C_IMU_STILL_RAD_S) {
+		hid->imu.gyro_bias.still_samples = 0;
+		return;
+	}
+
+	if (hid->imu.gyro_bias.still_samples == 0) {
+		*min = *gyro;
+		*max = *gyro;
+	} else {
+		min->x = fminf(min->x, gyro->x);
+		min->y = fminf(min->y, gyro->y);
+		min->z = fminf(min->z, gyro->z);
+		max->x = fmaxf(max->x, gyro->x);
+		max->y = fmaxf(max->y, gyro->y);
+		max->z = fmaxf(max->z, gyro->z);
+	}
+
+	if (++hid->imu.gyro_bias.still_samples < PIMAX_P3C_IMU_STILL_SAMPLES) {
+		return;
+	}
+	hid->imu.gyro_bias.still_samples = 0;
+
+	float spread = fmaxf(max->x - min->x, fmaxf(max->y - min->y, max->z - min->z));
+	if (spread > PIMAX_P3C_IMU_REST_SPREAD_RAD_S && hid->imu.gyro_bias.estimated &&
+	    spread >= hid->imu.gyro_bias.spread) {
+		return;
+	}
+
+	if (!hid->imu.gyro_bias.estimated) {
+		PIMAX_P3C_DEBUG(hid, "Headset has been still, estimating the gyro bias.");
+	}
+
+	hid->imu.fusion.gyro_bias.manually_fire = true;
+	hid->imu.gyro_bias.spread = spread;
+	hid->imu.gyro_bias.estimated = true;
+}
+
+//! The IMU is turned half a turn about the vertical axis.
+static void
+convert_imu_sample(const struct pimax_p3c_imu_sample *sample, struct xrt_vec3 *out_accel, struct xrt_vec3 *out_gyro)
+{
+	const double accel_scale = MATH_GRAVITY_M_S2 / PIMAX_P3C_IMU_ACCEL_COUNTS_PER_G;
+	const double gyro_scale = (M_PI / 180.0) / PIMAX_P3C_IMU_GYRO_COUNTS_PER_DEG;
+
+	out_accel->x = (float)((int16_t)__be16_to_cpu(sample->accel[0]) * -accel_scale);
+	out_accel->y = (float)((int16_t)__be16_to_cpu(sample->accel[1]) * accel_scale);
+	out_accel->z = (float)((int16_t)__be16_to_cpu(sample->accel[2]) * -accel_scale);
+
+	out_gyro->x = (float)((int16_t)__be16_to_cpu(sample->gyro[0]) * -gyro_scale);
+	out_gyro->y = (float)((int16_t)__be16_to_cpu(sample->gyro[1]) * gyro_scale);
+	out_gyro->z = (float)((int16_t)__be16_to_cpu(sample->gyro[2]) * -gyro_scale);
+}
+
+//! @ref m_imu_3dof_update asserts on timestamps going backwards.
+static timepoint_ns
+ensure_forward_progress(timepoint_ns *last_ns, timepoint_ns timestamp_ns)
+{
+	if (timestamp_ns <= *last_ns) {
+		timestamp_ns = *last_ns + 1;
+	}
+
+	*last_ns = timestamp_ns;
+
+	return timestamp_ns;
+}
+
+static void
+fuse_imu_samples(struct pimax_p3c_hid *hid, const struct pimax_p3c_hmd_status_report *report)
+{
+	const struct pimax_p3c_imu_sample *samples[] = {&report->first, &report->second};
+
+	uint32_t timestamp_us = __le32_to_cpu(report->timestamp_us);
+	if (hid->imu.clock.report_count == 0) {
+		hid->imu.clock.device.last = timestamp_us;
+	}
+	m_clock_bit_extender_update(&hid->imu.clock.device, timestamp_us, U_TIME_1US_IN_NS);
+
+	// Only the first sample is timestamped, the report is sent once the last is taken.
+	const timepoint_ns interval_ns = (timepoint_ns)__le16_to_cpu(report->interval_us) * U_TIME_1US_IN_NS;
+	const timepoint_ns last_device_ns = hid->imu.clock.device.clock + ((int)ARRAY_SIZE(samples) - 1) * interval_ns;
+
+	timepoint_ns now_ns = os_monotonic_get_ns();
+	timepoint_ns pose_ns = m_clock_offset_a2b((float)PIMAX_P3C_IMU_REPORT_RATE_HZ, last_device_ns, now_ns,
+	                                          &hid->imu.clock.device2mono);
+
+	if (hid->imu.clock.report_count < PIMAX_P3C_IMU_CLOCK_SETTLE_REPORTS) {
+		hid->imu.clock.report_count++;
+		return;
+	}
+
+	for (int i = 0; i < (int)ARRAY_SIZE(samples); i++) {
+		struct xrt_vec3 accel;
+		struct xrt_vec3 gyro;
+
+		convert_imu_sample(samples[i], &accel, &gyro);
+
+		// Fused on the device clock, the offset to the monotonic clock jumps after a stall.
+		timepoint_ns this_ns = hid->imu.clock.device.clock + i * interval_ns;
+		this_ns = ensure_forward_progress(&hid->imu.clock.last_fusion_ns, this_ns);
+
+		m_imu_3dof_update(&hid->imu.fusion, (uint64_t)this_ns, &accel, &gyro);
+		request_gyro_bias_when_still(hid, &gyro);
+	}
+
+	struct xrt_vec3 gyro_unbiased = m_vec3_sub(hid->imu.fusion.last.gyro, hid->imu.fusion.gyro_bias.value);
+	struct xrt_vec3 angular_velocity;
+	math_quat_rotate_derivative(&hid->imu.fusion.rot, &gyro_unbiased, &angular_velocity);
+
+	struct xrt_space_relation relation = {
+	    .relation_flags = (enum xrt_space_relation_flags)(XRT_SPACE_RELATION_ORIENTATION_VALID_BIT |
+	                                                      XRT_SPACE_RELATION_ORIENTATION_TRACKED_BIT |
+	                                                      XRT_SPACE_RELATION_ANGULAR_VELOCITY_VALID_BIT),
+	    .pose = {.orientation = hid->imu.fusion.rot, .position = XRT_VEC3_ZERO},
+	    .linear_velocity = XRT_VEC3_ZERO,
+	    .angular_velocity = angular_velocity,
+	};
+
+	pose_ns = ensure_forward_progress(&hid->imu.clock.last_pose_ns, pose_ns);
+
+	m_relation_history_push(hid->imu.relation_hist, &relation, pose_ns);
+}
+
+
+/*
+ *
  * Report streams.
  *
  */
@@ -266,19 +449,27 @@ parse_hmd_status_report(struct pimax_p3c_hid *hid, const uint8_t *buf, int len)
 	}
 	xrt_atomic_s32_store(&hid->buttons, report.buttons);
 
+	if (xrt_atomic_s32_load(&hid->imu.fusing) != 0) {
+		fuse_imu_samples(hid, &report);
+	}
+
 	if (xrt_atomic_s32_load(&hid->report_count) < PIMAX_P3C_STATUS_SETTLE_REPORTS) {
 		xrt_atomic_s32_inc_return(&hid->report_count);
 	}
 }
 
+//! Waits @p status_wait_ms for a status report, so that one is read as it arrives.
 static bool
-drain(struct pimax_p3c_hid *hid)
+drain(struct pimax_p3c_hid *hid, int status_wait_ms)
 {
 	uint8_t buf[PIMAX_P3C_REPORT_SIZE];
 
 	for (int i = 0; i < PIMAX_P3C_IFACE_COUNT; i++) {
+		int wait_ms = i == PIMAX_P3C_IFACE_HMD_STATUS ? status_wait_ms : 0;
+
 		while (true) {
-			int ret = h_hid_read(hid->devs[i], buf, sizeof(buf), 0);
+			int ret = h_hid_read(hid->devs[i], buf, sizeof(buf), wait_ms);
+			wait_ms = 0;
 			if (ret < 0) {
 				PIMAX_P3C_DEBUG(hid, "Read from interface %i failed (%i).", i, ret);
 				return false;
@@ -316,7 +507,10 @@ run_thread(void *ptr)
 			next_heartbeat_ns = now_ns + PIMAX_P3C_HEARTBEAT_INTERVAL_MS * U_TIME_1MS_IN_NS;
 		}
 
-		if (!drain(hid)) {
+		// While fusing, wait on the status interface: a report's arrival dates its samples.
+		bool fusing = xrt_atomic_s32_load(&hid->imu.fusing) != 0;
+
+		if (!drain(hid, fusing ? PIMAX_P3C_DRAIN_INTERVAL_MS : 0)) {
 			// Not an error before the first reports, open_board() retries.
 			if (xrt_atomic_s32_load(&hid->report_count) >= PIMAX_P3C_STATUS_SETTLE_REPORTS) {
 				PIMAX_P3C_ERROR(hid, "Lost the headset, the panels stay dark until Monado restarts.");
@@ -327,7 +521,9 @@ run_thread(void *ptr)
 			break;
 		}
 
-		os_nanosleep(PIMAX_P3C_DRAIN_INTERVAL_MS * U_TIME_1MS_IN_NS);
+		if (!fusing) {
+			os_nanosleep(PIMAX_P3C_DRAIN_INTERVAL_MS * U_TIME_1MS_IN_NS);
+		}
 
 		os_thread_helper_lock(&hid->thread);
 	}
@@ -622,6 +818,11 @@ pimax_p3c_hid_destroy(struct pimax_p3c_hid **hid_ptr)
 	os_mutex_destroy(&hid->reply_mutex);
 	os_mutex_destroy(&hid->write_mutex);
 
+	if (hid->imu.relation_hist != NULL) {
+		m_imu_3dof_close(&hid->imu.fusion);
+		m_relation_history_destroy(&hid->imu.relation_hist);
+	}
+
 	free(hid);
 	*hid_ptr = NULL;
 }
@@ -670,4 +871,45 @@ uint32_t
 pimax_p3c_hid_get_buttons(struct pimax_p3c_hid *hid)
 {
 	return (uint32_t)xrt_atomic_s32_load(&hid->buttons);
+}
+
+void
+pimax_p3c_hid_start_orientation(struct pimax_p3c_hid *hid)
+{
+	m_relation_history_create(&hid->imu.relation_hist);
+	m_imu_3dof_init(&hid->imu.fusion, M_IMU_3DOF_USE_GRAVITY_DUR_20MS);
+
+	struct xrt_space_relation identity = XRT_SPACE_RELATION_ZERO;
+	identity.relation_flags = XRT_SPACE_RELATION_ORIENTATION_VALID_BIT;
+	m_relation_history_push(hid->imu.relation_hist, &identity, os_monotonic_get_ns());
+
+	xrt_atomic_s32_store(&hid->imu.fusing, 1);
+}
+
+void
+pimax_p3c_hid_get_orientation(struct pimax_p3c_hid *hid,
+                              int64_t at_timestamp_ns,
+                              struct xrt_space_relation *out_relation)
+{
+	struct xrt_space_relation relation = XRT_SPACE_RELATION_ZERO;
+
+	int64_t latest_ns = 0;
+	struct xrt_space_relation latest = XRT_SPACE_RELATION_ZERO;
+	bool have_latest = m_relation_history_get_latest(hid->imu.relation_hist, &latest_ns, &latest);
+	if (have_latest &&
+	    os_monotonic_get_ns() - latest_ns > (timepoint_ns)PIMAX_P3C_IMU_STALE_MS * U_TIME_1MS_IN_NS) {
+		relation = latest;
+		relation.relation_flags &=
+		    ~(XRT_SPACE_RELATION_ORIENTATION_TRACKED_BIT | XRT_SPACE_RELATION_ANGULAR_VELOCITY_VALID_BIT);
+		relation.angular_velocity = (struct xrt_vec3)XRT_VEC3_ZERO;
+	} else if (m_relation_history_get(hid->imu.relation_hist, at_timestamp_ns, &relation) ==
+	           M_RELATION_HISTORY_RESULT_INVALID) {
+		PIMAX_P3C_ERROR(hid, "No poses have been pushed into the relation history.");
+	}
+
+	if ((relation.relation_flags & XRT_SPACE_RELATION_ORIENTATION_VALID_BIT) != 0) {
+		math_quat_normalize(&relation.pose.orientation);
+	}
+
+	*out_relation = relation;
 }
