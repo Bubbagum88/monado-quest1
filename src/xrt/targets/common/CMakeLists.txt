@@ -35,6 +35,11 @@ if(XRT_BUILD_DRIVER_PSVR OR XRT_BUILD_DRIVER_PSMV)
 	target_sources(target_lists PRIVATE target_builder_rgb_tracking.c)
 endif()
 
+if(XRT_BUILD_DRIVER_PIMAX_P3C)
+	target_sources(target_lists PRIVATE target_builder_pimax_p3c.c)
+	target_link_libraries(target_lists PRIVATE drv_pimax_p3c)
+endif()
+
 if(XRT_BUILD_DRIVER_PSVR2)
 	target_sources(target_lists PRIVATE target_builder_psvr2.c)
 endif()
