@@ -645,6 +645,7 @@ if(XRT_BUILD_DRIVER_PIMAX_P3C)
 		pimax_p3c/pimax_p3c_distortion.h
 		pimax_p3c/pimax_p3c_hid.c
 		pimax_p3c/pimax_p3c_hid.h
+		pimax_p3c/pimax_p3c_hmd.c
 		pimax_p3c/pimax_p3c_interface.h
 		pimax_p3c/pimax_p3c_protocol.h
 		)
