@@ -53,7 +53,7 @@ mock_compositor_swapchain_acquire_image(struct xrt_swapchain *xsc, uint32_t *out
 	if (mc->swapchain_hooks.acquire_image) {
 		return mc->swapchain_hooks.acquire_image(mc, mcsc, out_index);
 	}
-	uint32_t index = mcsc->next_to_acquire;
+	const uint32_t index = mcsc->next_to_acquire;
 	mcsc->next_to_acquire = (mcsc->next_to_acquire + 1) % mcsc->base.base.image_count;
 	mcsc->acquired[index] = true;
 
@@ -84,15 +84,14 @@ mock_compositor_swapchain_create(struct xrt_compositor *xc,
 	struct mock_compositor *mc = mock_compositor(xc);
 	// Mini implementation of get_swapchain_create_properties to avoid an actual call causing confusing traces in
 	// the mock
-	uint32_t image_count = (0 != (info->create & XRT_SWAPCHAIN_CREATE_STATIC_IMAGE)) ? 1 : 3;
-
+	const uint32_t image_count = (0 != (info->create & XRT_SWAPCHAIN_CREATE_STATIC_IMAGE)) ? 1 : 3;
 
 	struct mock_compositor_swapchain *mcsc = U_TYPED_CALLOC(struct mock_compositor_swapchain);
 
 	// The mock doesn't allocate images, so the collection only hands out invalid handles.
 	struct xrt_image_native native_images[XRT_MAX_SWAPCHAIN_IMAGES];
 	u_native_images_init_invalid(native_images, image_count);
-	xrt_result_t xret = u_native_images_xac_create(info, native_images, image_count, &mcsc->base.xac);
+	const xrt_result_t xret = u_native_images_xac_create(info, native_images, image_count, &mcsc->base.xac);
 	if (xret != XRT_SUCCESS) {
 		free(mcsc);
 		return xret;

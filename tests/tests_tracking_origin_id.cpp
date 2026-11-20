@@ -17,9 +17,9 @@
 
 TEST_CASE("generate")
 {
-	xrt_tracking_origin_id a = u_tracking_origin_id_generate();
-	xrt_tracking_origin_id b = u_tracking_origin_id_generate();
-	xrt_device_id c = u_device_id_generate();
+	const xrt_tracking_origin_id a = u_tracking_origin_id_generate();
+	const xrt_tracking_origin_id b = u_tracking_origin_id_generate();
+	const xrt_device_id c = u_device_id_generate();
 
 	CHECK(a.val != 0);
 	CHECK(b.val != 0);
