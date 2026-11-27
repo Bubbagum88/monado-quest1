@@ -244,7 +244,8 @@ back_project(struct HandTracking *hgt,              //
 			hgt->views[view_idx].regions_of_interest_this_frame[hand_idx].center_px = center;
 			hgt->views[view_idx].regions_of_interest_this_frame[hand_idx].size_px = size;
 			if (also_debug_output) {
-				handSquare(debug, center, size, GREEN);
+				const cv::Scalar green(0, 255, 0);
+				handSquare(debug, center, size, green);
 			}
 		}
 

@@ -70,13 +70,6 @@ static constexpr uint16_t kKeypointInputSize = 128;
 static constexpr uint16_t kKeypointOutputHeatmapSize = 22;
 static constexpr uint16_t kVisSpacerSize = 8;
 
-static const cv::Scalar RED(255, 30, 30);
-static const cv::Scalar YELLOW(255, 255, 0);
-static const cv::Scalar PINK(255, 0, 255);
-static const cv::Scalar GREEN(0, 255, 0);
-
-static const cv::Scalar colors[2] = {YELLOW, RED};
-
 constexpr enum xrt_hand_joint joints_5x5_to_26[5][5] = {
     {
         XRT_HAND_JOINT_WRIST,

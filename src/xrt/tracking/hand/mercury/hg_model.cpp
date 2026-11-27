@@ -389,7 +389,8 @@ run_hand_detection_unsafe(hand_detection_run_info *info)
 			output.size_px = size;
 
 			if (hgt->debug_scribble) {
-				handSquare(debug_frame, output.center_px, output.size_px, PINK);
+				const cv::Scalar pink(255, 0, 255);
+				handSquare(debug_frame, output.center_px, output.size_px, pink);
 			}
 		}
 
@@ -729,8 +730,11 @@ run_keypoint_estimation_unsafe(keypoint_estimation_run_info &info)
 		}
 	}
 
+	const cv::Scalar red(255, 30, 30);
+	const cv::Scalar yellow(255, 255, 0);
+
 	stereographic_project_image(dist, instr, hgt->views[view_idx].run_model_on_this,
-	                            &hgt->views[view_idx].debug_out_to_this, info.hand_idx ? RED : YELLOW,
+	                            &hgt->views[view_idx].debug_out_to_this, info.hand_idx ? red : yellow,
 	                            data_128x128_uint8);
 
 
