@@ -44,7 +44,7 @@ public: // Methods
 	                               const xrt_imu_sample &calibrated_imu_sample,
 	                               Eigen::Vector3d calibrated_accel_scale,
 	                               Eigen::Quaterniond Q_model_imu)
-	    : RelationHistoryEntry(relation, timestamp),      //
+	    : RelationHistoryEntry{relation, timestamp},      //
 	      covariance(covariance),                         //
 	      imu_calibration(imu_calibration),               //
 	      raw_imu_sample(raw_imu_sample),                 //
