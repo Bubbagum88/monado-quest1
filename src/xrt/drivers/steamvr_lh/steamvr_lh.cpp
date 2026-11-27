@@ -46,6 +46,8 @@
 
 namespace {
 
+namespace fs = std::filesystem;
+
 // based on the logic at
 // <https://github.com/ValveSoftware/openvr/blob/ae46a8dd0172580648c8922658a100439115d3eb/src/vrcore/pathtools_public.h#L143-L153>.
 #if defined(XRT_OS_WINDOWS)
@@ -96,18 +98,41 @@ DEBUG_GET_ONCE_FLOAT_OPTION(lh_stick_deadzone, "LH_STICK_DEADZONE", 0)
 
 static constexpr size_t MAX_CONTROLLERS = 16;
 
-
 // ~/.steam/root is a symlink to where the Steam root is
-const std::string STEAM_INSTALL_DIR = std::string(getenv("HOME")) + "/.steam/root";
 constexpr auto STEAMVR_APPID = "250820";
+
+/*!
+ * Gets the local Steam client from all possible installation folders
+ */
+fs::path
+steam_install_dir()
+{
+	const fs::path home = getenv("HOME");
+	const std::array<fs::path, 3> candidates{
+	    home / "/.steam/root",
+	    home / "/.local/share/Steam",
+	    home / "/.var/app/com.valvesoftware.Steam/.local/share/Steam",
+	};
+
+	for (const fs::path &path : candidates) {
+		if (fs::exists(path)) {
+			return path;
+		}
+	}
+
+	const u_logging_level level = debug_get_log_option_lh_log();
+	U_LOG_IFL_E(level, "Could not find Steam install directory");
+	return fs::path{};
+}
 
 // Parse libraryfolder.vdf to find where SteamVR is installed
 std::string
-find_steamvr_install()
+find_steamvr_install(const fs::path &steam_dir)
 {
 	using namespace tyti;
 	u_logging_level level = debug_get_log_option_lh_log();
-	std::ifstream file(STEAM_INSTALL_DIR + "/steamapps/libraryfolders.vdf");
+	const fs::path vdf_path = steam_dir / "steamapps/libraryfolders.vdf";
+	std::ifstream file(vdf_path);
 	if (!file.is_open()) {
 		U_LOG_IFL_E(level, "Failed to open libraryfolders.vdf");
 		return std::string();
@@ -182,8 +207,8 @@ Context::create(const std::string &steam_install,
 }
 
 Context::Context(const std::string &steam_install, const std::string &steamvr_install, u_logging_level level)
-    : xrt_tracking_origin{}, settings(steam_install, steamvr_install, this), resources(level, steamvr_install),
-      log_level(level), frame_thread_run(true), frame_thread()
+    : xrt_tracking_origin{}, steam_dir(steam_install), settings(steam_install, steamvr_install, this),
+      resources(level, steamvr_install), log_level(level), frame_thread_run(true), frame_thread()
 {}
 
 Context::~Context()
@@ -244,7 +269,7 @@ Context::GetDriverHandle()
 bool
 Context::setup_hmd(const char *serial, vr::ITrackedDeviceServerDriver *driver)
 {
-	auto *hmd = new HmdDevice(DeviceBuilder{this->shared_from_this(), driver, serial, STEAM_INSTALL_DIR});
+	auto *hmd = new HmdDevice(DeviceBuilder{this->shared_from_this(), driver, serial, steam_dir});
 
 	{
 		// Publish the device before activating it: the driver writes its properties and creates its
@@ -352,8 +377,8 @@ Context::setup_controller(const char *serial, vr::ITrackedDeviceServerDriver *dr
 		// Create the new controller and claim its slot before activating it: the driver writes its
 		// properties and creates its input components from within Activate, and those callbacks have to
 		// be able to find it.
-		device = new ControllerDevice(
-		    device_idx + 1, DeviceBuilder{this->shared_from_this(), driver, serial, STEAM_INSTALL_DIR});
+		device = new ControllerDevice(device_idx + 1,
+		                              DeviceBuilder{this->shared_from_this(), driver, serial, steam_dir});
 		controller[device_idx] = device;
 	}
 
@@ -999,9 +1024,12 @@ steamvr_lh_create_devices(struct xrt_prober *xp, struct xrt_system_devices *xsys
 #endif
 
 	u_logging_level level = debug_get_log_option_lh_log();
+
+	const fs::path steam_dir = steam_install_dir();
+
 	// The driver likes to create a bunch of transient folders -
 	// let's try to make sure they're created where they normally are.
-	std::filesystem::path dir = STEAM_INSTALL_DIR + "/config/lighthouse";
+	const fs::path dir = steam_dir / "config/lighthouse";
 	if (!std::filesystem::exists(dir)) {
 		U_LOG_IFL_W(level,
 		            "Couldn't find lighthouse config folder (%s)- transient folders will be created in current "
@@ -1015,7 +1043,7 @@ steamvr_lh_create_devices(struct xrt_prober *xp, struct xrt_system_devices *xsys
 	if (getenv("STEAMVR_PATH") != nullptr) {
 		steamvr = getenv("STEAMVR_PATH");
 	} else {
-		steamvr = find_steamvr_install();
+		steamvr = find_steamvr_install(steam_dir);
 	}
 
 	if (steamvr.empty()) {
@@ -1056,7 +1084,7 @@ steamvr_lh_create_devices(struct xrt_prober *xp, struct xrt_system_devices *xsys
 	if (debug_get_bool_option_lh_load_slimevr() &&
 	    !loadDriver("/drivers/slimevr/bin/" OVR_PLAT_SUBDIR "/driver_slimevr" OVR_PLAT_EXT, false))
 		return xrt_result::XRT_ERROR_DEVICE_CREATION_FAILED;
-	auto ctx = Context::create(STEAM_INSTALL_DIR, steamvr, std::move(drivers));
+	auto ctx = Context::create(steam_dir, steamvr, std::move(drivers));
 	if (ctx == nullptr)
 		return xrt_result::XRT_ERROR_DEVICE_CREATION_FAILED;
 
