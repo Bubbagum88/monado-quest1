@@ -293,4 +293,16 @@ typedef enum xrt_result
 	 * overseer, it needs to be added before any device using it.
 	 */
 	XRT_ERROR_TRACKING_ORIGIN_NOT_ADDED = -48,
+
+	/*!
+	 * The requested property is not supported.
+	 */
+	XRT_ERROR_UNSUPPORTED_PROPERTY = -49,
+
+	/*!
+	 * The context passed in, such as a VkDevice, is not the one the
+	 * allocations were created with, see
+	 * @ref xrt_allocation_collection_get_vk_images.
+	 */
+	XRT_ERROR_INVALID_CONTEXT_FOR_TYPE = -50,
 } xrt_result_t;
