@@ -1066,6 +1066,10 @@ Context::add_device(xrt_device * device, bool is_internal) {
 
 xrt_device *
 Context::get_device(vr::TrackedDeviceIndex_t index) {
+	if(index == vr::k_unTrackedDeviceIndexInvalid) {
+		return nullptr;
+	}
+
 	if(index == vr::k_unTrackedDeviceIndex_Hmd) {
 		xrt_device * device = this->xsysd->static_roles.head;
 		if(device && devices[0] != device) {
@@ -1239,6 +1243,10 @@ Context::handle_external_read_property(xrt_device *device, vr::PropertyRead_t &p
 vr::PropertyContainerHandle_t
 Context::TrackedDeviceToPropertyContainer(vr::TrackedDeviceIndex_t nDevice)
 {
+	if (nDevice == vr::k_unTrackedDeviceIndexInvalid) {
+		return vr::k_ulInvalidPropertyContainer;
+	}
+	
 	std::lock_guard lk(this->devices_mut);
 
 	xrt_device *device = get_device(nDevice);
