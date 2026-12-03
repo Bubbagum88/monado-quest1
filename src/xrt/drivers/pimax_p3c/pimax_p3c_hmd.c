@@ -12,6 +12,7 @@
 
 #include "os/os_time.h"
 
+#include "math/m_api.h"
 #include "math/m_mathinclude.h"
 
 #include "util/u_debug.h"
@@ -256,6 +257,35 @@ pimax_p3c_hmd_get_compositor_info(struct xrt_device *xdev,
 	return XRT_SUCCESS;
 }
 
+static xrt_result_t
+pimax_p3c_hmd_get_brightness(struct xrt_device *xdev, float *out_brightness)
+{
+	int32_t percent = pimax_p3c_hid_get_brightness(pimax_p3c_hmd(xdev)->hid);
+	if (percent < 0) {
+		return XRT_ERROR_NOT_IMPLEMENTED;
+	}
+
+	*out_brightness = (float)percent / 100.0f;
+
+	return XRT_SUCCESS;
+}
+
+static xrt_result_t
+pimax_p3c_hmd_set_brightness(struct xrt_device *xdev, float brightness, bool relative)
+{
+	if (!isfinite(brightness)) {
+		return XRT_ERROR_INVALID_ARGUMENT;
+	}
+
+	// Clamped so the conversion to percent stays in range.
+	int32_t percent = (int32_t)lroundf(CLAMP(brightness, -1.0f, 1.0f) * 100.0f);
+	if (!pimax_p3c_hid_set_brightness(pimax_p3c_hmd(xdev)->hid, percent, relative)) {
+		return XRT_ERROR_USB_COMMAND_FAILED;
+	}
+
+	return XRT_SUCCESS;
+}
+
 
 /*
  *
@@ -285,6 +315,8 @@ pimax_p3c_hmd_create(struct pimax_p3c_hid *hid, struct xrt_device *tracker)
 	hmd->base.compute_distortion = pimax_p3c_hmd_compute_distortion;
 	hmd->base.get_visibility_mask = pimax_p3c_hmd_get_visibility_mask;
 	hmd->base.get_compositor_info = pimax_p3c_hmd_get_compositor_info;
+	hmd->base.get_brightness = pimax_p3c_hmd_get_brightness;
+	hmd->base.set_brightness = pimax_p3c_hmd_set_brightness;
 
 	hmd->base.name = XRT_DEVICE_PIMAX_P3C;
 	hmd->base.device_type = XRT_DEVICE_TYPE_HMD;
@@ -332,6 +364,7 @@ pimax_p3c_hmd_create(struct pimax_p3c_hid *hid, struct xrt_device *tracker)
 	u_distortion_mesh_fill_in_compute(&hmd->base);
 
 	hmd->base.supported.compositor_info = true;
+	hmd->base.supported.brightness_control = pimax_p3c_hid_get_brightness(hid) >= 0;
 
 	if (tracker != NULL) {
 		hmd->base.tracking_origin = tracker->tracking_origin;

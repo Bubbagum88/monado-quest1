@@ -75,6 +75,18 @@ pimax_p3c_hid_get_orientation(struct pimax_p3c_hid *hid,
                               int64_t at_timestamp_ns,
                               struct xrt_space_relation *out_relation);
 
+//! The panels' brightness in percent, -1 if the headset did not give it.
+int32_t
+pimax_p3c_hid_get_brightness(struct pimax_p3c_hid *hid);
+
+/*!
+ * Applies a panel brightness in percent, or adds @p percent to the current one if @p relative, clamped to what the
+ * panels take, and stores it on the board, which applies it the next time the panels come on. False if it could not
+ * be sent or the brightness is not known.
+ */
+bool
+pimax_p3c_hid_set_brightness(struct pimax_p3c_hid *hid, int32_t percent, bool relative);
+
 
 #ifdef __cplusplus
 }

@@ -44,6 +44,9 @@ enum pimax_p3c_sub_device
 enum pimax_p3c_cmd
 {
 	PIMAX_P3C_CMD_READ_SERIAL = 0x16,
+	PIMAX_P3C_CMD_FIELD_WRITE = 0x26,
+	PIMAX_P3C_CMD_FIELD_READ = 0x27,
+	PIMAX_P3C_CMD_PANEL_BRIGHTNESS = 0x2a,
 	PIMAX_P3C_CMD_FACEPLATE_CTRL = 0x2b,
 	PIMAX_P3C_CMD_FACEPLATE_STATUS = 0x2c,
 	PIMAX_P3C_CMD_PC_HEARTBEAT = 0x39,
@@ -52,6 +55,17 @@ enum pimax_p3c_cmd
 //! What Pimax Play sends with PIMAX_P3C_CMD_READ_SERIAL.
 #define PIMAX_P3C_READ_SERIAL_ARG 0x1e
 #define PIMAX_P3C_FACEPLATE_CTRL_ON 0x01
+
+/*
+ * Named fields the board keeps across power cycles, named by up to 8 bytes, zero-padded. A read sends the name and is
+ * answered with the name, the value's length and the value. A write sends the name, the length and the value.
+ */
+#define PIMAX_P3C_FIELD_NAME_SIZE 8
+
+//! One byte, in percent. The board applies it when the panels come on.
+#define PIMAX_P3C_FIELD_PANEL_BRIGHTNESS "pbrg"
+#define PIMAX_P3C_PANEL_BRIGHTNESS_MIN 1
+#define PIMAX_P3C_PANEL_BRIGHTNESS_MAX 100
 
 #define PIMAX_P3C_HMD_STATUS_HEADER "\x53\x31\x08\x00"
 
@@ -90,9 +104,18 @@ struct pimax_p3c_hmd_status_report
 	uint8_t padding[14];
 };
 
+//! A one-byte named field, as written and as a read is answered.
+struct pimax_p3c_field_byte
+{
+	uint8_t name[PIMAX_P3C_FIELD_NAME_SIZE];
+	uint8_t length;
+	uint8_t value;
+};
+
 #pragma pack(pop)
 
 static_assert(sizeof(struct pimax_p3c_hmd_status_report) == PIMAX_P3C_REPORT_SIZE, "bad struct size");
+static_assert(sizeof(struct pimax_p3c_field_byte) == PIMAX_P3C_FIELD_NAME_SIZE + 2, "bad struct size");
 
 //! Measured: two samples per report from a ~993 Hz sensor.
 #define PIMAX_P3C_IMU_REPORT_RATE_HZ 496.0

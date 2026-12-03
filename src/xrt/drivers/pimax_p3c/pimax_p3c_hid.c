@@ -116,6 +116,14 @@ struct pimax_p3c_hid
 
 	char serial[XRT_DEVICE_NAME_LEN];
 
+	struct
+	{
+		struct os_mutex mutex;
+
+		//! Percent, -1 if the headset did not give it. Protected by mutex.
+		int32_t current;
+	} brightness;
+
 	bool has_faceplate;
 
 	//! Only the board thread touches this once fusing is set, the history locks itself.
@@ -251,6 +259,53 @@ query_byte(struct pimax_p3c_hid *hid, enum pimax_p3c_cmd cmd, enum pimax_p3c_sub
 	}
 
 	return reply[0];
+}
+
+static void
+put_field_name(uint8_t out[PIMAX_P3C_FIELD_NAME_SIZE], const char *name)
+{
+	size_t length = strlen(name);
+	assert(length <= PIMAX_P3C_FIELD_NAME_SIZE);
+
+	memset(out, 0, PIMAX_P3C_FIELD_NAME_SIZE);
+	for (size_t i = 0; i < length; i++) {
+		out[i] = (uint8_t)name[i];
+	}
+}
+
+//! False if the headset did not answer with a one-byte value.
+static bool
+read_field_byte(struct pimax_p3c_hid *hid, const char *name, uint8_t *out_value)
+{
+	uint8_t request[PIMAX_P3C_FIELD_NAME_SIZE];
+	put_field_name(request, name);
+
+	uint8_t reply[PIMAX_P3C_REPORT_SIZE];
+	int32_t size = query(hid, PIMAX_P3C_CMD_FIELD_READ, PIMAX_P3C_SUB_DEVICE_HMD, request, sizeof(request), reply);
+	if (size < (int32_t)sizeof(struct pimax_p3c_field_byte)) {
+		return false;
+	}
+
+	struct pimax_p3c_field_byte field;
+	memcpy(&field, reply, sizeof(field));
+	if (memcmp(field.name, request, sizeof(request)) != 0 || field.length != sizeof(field.value)) {
+		return false;
+	}
+
+	*out_value = field.value;
+
+	return true;
+}
+
+//! The reply is not waited for.
+static bool
+write_field_byte(struct pimax_p3c_hid *hid, const char *name, uint8_t value)
+{
+	struct pimax_p3c_field_byte field = {.length = sizeof(field.value), .value = value};
+	put_field_name(field.name, name);
+
+	return send_command(hid, PIMAX_P3C_CMD_FIELD_WRITE, PIMAX_P3C_SUB_DEVICE_HMD, (const uint8_t *)&field,
+	                    sizeof(field));
 }
 
 static void
@@ -749,6 +804,23 @@ read_serial(struct pimax_p3c_hid *hid)
 	PIMAX_P3C_DEBUG(hid, "Serial number '%s'.", hid->serial);
 }
 
+static void
+read_brightness(struct pimax_p3c_hid *hid)
+{
+	uint8_t value;
+	if (!read_field_byte(hid, PIMAX_P3C_FIELD_PANEL_BRIGHTNESS, &value) || value < PIMAX_P3C_PANEL_BRIGHTNESS_MIN ||
+	    value > PIMAX_P3C_PANEL_BRIGHTNESS_MAX) {
+		PIMAX_P3C_DEBUG(hid, "The headset did not give its panel brightness.");
+		return;
+	}
+
+	os_mutex_lock(&hid->brightness.mutex);
+	hid->brightness.current = value;
+	os_mutex_unlock(&hid->brightness.mutex);
+
+	PIMAX_P3C_DEBUG(hid, "Panel brightness %u%%.", value);
+}
+
 
 /*
  *
@@ -792,6 +864,8 @@ pimax_p3c_hid_create(struct xrt_prober *xp)
 	xrt_atomic_s32_store(&hid->reply, -1);
 	os_mutex_init(&hid->write_mutex);
 	os_mutex_init(&hid->reply_mutex);
+	os_mutex_init(&hid->brightness.mutex);
+	hid->brightness.current = -1;
 
 	if (!open_board(xp, hid)) {
 		pimax_p3c_hid_destroy(&hid);
@@ -802,6 +876,7 @@ pimax_p3c_hid_create(struct xrt_prober *xp)
 
 	check_faceplate(hid);
 	read_serial(hid);
+	read_brightness(hid);
 
 	return hid;
 }
@@ -815,6 +890,7 @@ pimax_p3c_hid_destroy(struct pimax_p3c_hid **hid_ptr)
 	}
 
 	close_board(hid);
+	os_mutex_destroy(&hid->brightness.mutex);
 	os_mutex_destroy(&hid->reply_mutex);
 	os_mutex_destroy(&hid->write_mutex);
 
@@ -912,4 +988,39 @@ pimax_p3c_hid_get_orientation(struct pimax_p3c_hid *hid,
 	}
 
 	*out_relation = relation;
+}
+
+int32_t
+pimax_p3c_hid_get_brightness(struct pimax_p3c_hid *hid)
+{
+	os_mutex_lock(&hid->brightness.mutex);
+	int32_t value = hid->brightness.current;
+	os_mutex_unlock(&hid->brightness.mutex);
+
+	return value;
+}
+
+bool
+pimax_p3c_hid_set_brightness(struct pimax_p3c_hid *hid, int32_t percent, bool relative)
+{
+	os_mutex_lock(&hid->brightness.mutex);
+
+	bool ok = hid->brightness.current >= 0;
+	if (ok) {
+		int32_t value = relative ? hid->brightness.current + percent : percent;
+		value = CLAMP(value, PIMAX_P3C_PANEL_BRIGHTNESS_MIN, PIMAX_P3C_PANEL_BRIGHTNESS_MAX);
+
+		const uint8_t payload = (uint8_t)value;
+		ok = send_command(hid, PIMAX_P3C_CMD_PANEL_BRIGHTNESS, PIMAX_P3C_SUB_DEVICE_HMD, &payload, 1);
+		if (ok) {
+			hid->brightness.current = value;
+			if (!write_field_byte(hid, PIMAX_P3C_FIELD_PANEL_BRIGHTNESS, payload)) {
+				PIMAX_P3C_WARN(hid, "Could not store the panel brightness on the headset.");
+			}
+		}
+	}
+
+	os_mutex_unlock(&hid->brightness.mutex);
+
+	return ok;
 }
