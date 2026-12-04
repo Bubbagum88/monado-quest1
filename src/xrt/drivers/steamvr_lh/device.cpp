@@ -849,6 +849,10 @@ ControllerDevice::set_haptic_handle(vr::VRInputComponentHandle_t handle)
 		name = XRT_OUTPUT_NAME_PSVR2_HAPTIC;
 		break;
 	}
+	case XRT_DEVICE_HP_REVERB_G2_CONTROLLER: {
+		name = XRT_OUTPUT_NAME_G2_CONTROLLER_HAPTIC;
+		break;
+	}
 	default: {
 		DEV_WARN("Unknown device name (%u), haptics will not work", this->name);
 		return;
