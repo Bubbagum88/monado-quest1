@@ -74,8 +74,10 @@ distributions:
     images:
       # This image does some extra work.
       - codename: trixie
-        script: i386_and_proclamation_container_prep.sh
-        tag: "2026-09-15"
+        script:
+        - i386_and_proclamation_container_prep.sh
+        - install-rust.sh
+        tag: "2026-11-04"
         deb_version_suffix: bpo13
         packages:
           <<: *default_debian_packages
@@ -132,8 +134,10 @@ distributions:
               - derived_runtime
 
       - codename: bookworm
-        script: i386_and_proclamation_container_prep.sh
-        tag: "2026-09-15"
+        script:
+        - i386_and_proclamation_container_prep.sh
+        - install-rust.sh
+        tag: "2026-11-04"
         deb_version_suffix: bpo12
         packages:
           <<: *default_debian_packages
@@ -158,8 +162,9 @@ distributions:
       - codename: trixie-ndk
         distro_version: trixie
         repo_suffix: ndk
-        script: android_container_prep.sh
-        tag: "2026-02-18"
+        script:
+        - android_container_prep.sh
+        tag: "2026-11-04"
         # This must match ext.sharedCompileSdk in build.gradle
         android_compile_sdk: 35
         # This must match buildscript.ext.buildToolsVersion in build.gradle
@@ -222,7 +227,9 @@ distributions:
       # LTS
       - codename: jammy
         distro_version: "22.04"
-        tag: "2026-09-15"
+        script:
+        - install-rust.sh
+        tag: "2026-11-04"
         deb_version_suffix: ubuntu2204
         packages:
           <<: *default_debian_packages
@@ -232,7 +239,9 @@ distributions:
 
       - codename: noble
         distro_version: "24.04"
-        tag: "2026-09-15"
+        script:
+        - install-rust.sh
+        tag: "2026-11-04"
         deb_version_suffix: ubuntu2404
         packages:
           <<: *default_debian_packages
@@ -242,8 +251,9 @@ distributions:
 
   - name: arch
     images:
-      - tag: "2026-09-15"
-        script: install-arch-additional-deps.sh
+      - tag: "2026-11-04"
+        script:
+        - install-arch-additional-deps.sh
         # pipewire-jack wireplumber: Explicitly choose dependencies to avoid pacman asking interactively
         # python-setuptools glu: librealsense
         # python-attrs: xr-hardware-git
@@ -255,6 +265,7 @@ distributions:
           cjson:
           clang:
           cmake:
+          corrosion:
           diffutils:
           doxygen:
           eigen:
@@ -281,6 +292,7 @@ distributions:
           python-setuptools:
           python3:
           qt6-base:
+          rust:
           v4l-utils:
           vulkan-headers:
           vulkan-icd-loader:
@@ -295,13 +307,22 @@ distributions:
               CMAKE_C_COMPILER: /usr/bin/clang
               CMAKE_CXX_COMPILER: /usr/bin/clang++
 
+          - name: "arch:rust-force"
+            cmake_defines:
+              XRT_FORCE_RUST: YES
+
+          - name: "arch:rust-off"
+            cmake_defines:
+              XRT_HAVE_RUST: NO
+
   - name: alpine
     images:
-      - tag: "2026-09-15"
+      - tag: "2026-11-04"
         packages:
           - "cmake"
           - "cmd:glslangValidator"
           - "cmd:wayland-scanner"
+          - "corrosion"
           - "build-base"
           - "doxygen"
           - "eigen-dev"
@@ -313,6 +334,7 @@ distributions:
           - "mesa-dev"
           - "opencv-dev"
           - "openhmd-dev"
+          - "rust"
           - "samurai"
           - "sdl2-dev"
           - "v4l-utils-dev"

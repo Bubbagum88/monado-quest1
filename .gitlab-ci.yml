@@ -60,8 +60,8 @@ stages:
   inherit:
     default: false
   variables:
-    MONADO_WIN_BASE_TAG: "20251201.0"
-    MONADO_WIN_MAIN_TAG: "20261113.0"
+    MONADO_WIN_BASE_TAG: "20261204.0"
+    MONADO_WIN_MAIN_TAG: "20261204.0"
     MONADO_BASE_IMAGE_PATH: "win2022/vs2022_base"
     MONADO_MAIN_IMAGE_PATH: "win2022/vs2022"
 
@@ -135,42 +135,42 @@ win:container_prep:
 .monado.variables.debian:trixie:
   variables:
     FDO_DISTRIBUTION_VERSION: "trixie"
-    FDO_DISTRIBUTION_TAG: "2026-09-15"
+    FDO_DISTRIBUTION_TAG: "2026-11-04"
 
 # Variables for build and usage of Debian bookworm image
 .monado.variables.debian:bookworm:
   variables:
     FDO_DISTRIBUTION_VERSION: "bookworm"
-    FDO_DISTRIBUTION_TAG: "2026-09-15"
+    FDO_DISTRIBUTION_TAG: "2026-11-04"
 
 # Variables for build and usage of Debian trixie-ndk image
 .monado.variables.debian:trixie-ndk:
   variables:
     FDO_DISTRIBUTION_VERSION: "trixie"
-    FDO_DISTRIBUTION_TAG: "2026-02-18"
+    FDO_DISTRIBUTION_TAG: "2026-11-04"
     FDO_REPO_SUFFIX: ndk
 
 # Variables for build and usage of Ubuntu jammy image
 .monado.variables.ubuntu:jammy:
   variables:
     FDO_DISTRIBUTION_VERSION: "22.04"
-    FDO_DISTRIBUTION_TAG: "2026-09-15"
+    FDO_DISTRIBUTION_TAG: "2026-11-04"
 
 # Variables for build and usage of Ubuntu noble image
 .monado.variables.ubuntu:noble:
   variables:
     FDO_DISTRIBUTION_VERSION: "24.04"
-    FDO_DISTRIBUTION_TAG: "2026-09-15"
+    FDO_DISTRIBUTION_TAG: "2026-11-04"
 
 # Variables for build and usage of Arch image
 .monado.variables.arch:
   variables:
-    FDO_DISTRIBUTION_TAG: "2026-09-15"
+    FDO_DISTRIBUTION_TAG: "2026-11-04"
 
 # Variables for build and usage of Alpine image
 .monado.variables.alpine:
   variables:
-    FDO_DISTRIBUTION_TAG: "2026-09-15"
+    FDO_DISTRIBUTION_TAG: "2026-11-04"
 
 
 ###
@@ -185,7 +185,7 @@ debian:trixie:container_prep:
 
   variables:
     FDO_DISTRIBUTION_PACKAGES: 'build-essential ca-certificates clang clang-tidy cmake curl debhelper devscripts doxygen dput-ng gettext-base git glslang-tools graphviz libbluetooth-dev libbsd-dev libceres-dev libcjson-dev libdbus-1-dev libdistro-info-perl libegl1-mesa-dev libeigen3-dev libgl1-mesa-dev libglvnd-dev libgstreamer-plugins-base1.0-dev libgstreamer1.0-dev libhidapi-dev libopencv-dev libsdl2-dev libsystemd-dev libudev-dev libusb-1.0-0-dev libuvc-dev libv4l-dev libvulkan-dev libwayland-dev libx11-dev libx11-xcb-dev libxcb-randr0-dev libxrandr-dev libxxf86vm-dev ninja-build pandoc patch pipx pkg-config python3 python3-click python3-pip reprepro unzip wayland-protocols wget'
-    FDO_DISTRIBUTION_EXEC: 'env FDO_CI_CONCURRENT=${FDO_CI_CONCURRENT} bash .gitlab-ci/i386_and_proclamation_container_prep.sh'
+    FDO_DISTRIBUTION_EXEC: 'env FDO_CI_CONCURRENT=${FDO_CI_CONCURRENT} bash .gitlab-ci/i386_and_proclamation_container_prep.sh; env FDO_CI_CONCURRENT=${FDO_CI_CONCURRENT} bash .gitlab-ci/install-rust.sh; '
 
 # Make Debian bookworm image
 debian:bookworm:container_prep:
@@ -197,7 +197,7 @@ debian:bookworm:container_prep:
 
   variables:
     FDO_DISTRIBUTION_PACKAGES: 'build-essential ca-certificates clang-format cmake codespell curl debhelper devscripts dput-ng gettext-base git glslang-tools libbluetooth-dev libbsd-dev libceres-dev libcjson-dev libdbus-1-dev libdistro-info-perl libegl1-mesa-dev libeigen3-dev libgl1-mesa-dev libglvnd-dev libgstreamer-plugins-base1.0-dev libgstreamer1.0-dev libhidapi-dev libopencv-dev libsdl2-dev libsystemd-dev libudev-dev libusb-1.0-0-dev libuvc-dev libv4l-dev libvulkan-dev libwayland-dev libx11-dev libx11-xcb-dev libxcb-randr0-dev libxrandr-dev libxxf86vm-dev ninja-build pahole pandoc patch pkg-config python3 python3-pip unzip wayland-protocols wget'
-    FDO_DISTRIBUTION_EXEC: 'env FDO_CI_CONCURRENT=${FDO_CI_CONCURRENT} bash .gitlab-ci/i386_and_proclamation_container_prep.sh'
+    FDO_DISTRIBUTION_EXEC: 'env FDO_CI_CONCURRENT=${FDO_CI_CONCURRENT} bash .gitlab-ci/i386_and_proclamation_container_prep.sh; env FDO_CI_CONCURRENT=${FDO_CI_CONCURRENT} bash .gitlab-ci/install-rust.sh; '
 
 # Make Debian trixie-ndk image
 debian:trixie-ndk:container_prep:
@@ -209,7 +209,7 @@ debian:trixie-ndk:container_prep:
 
   variables:
     FDO_DISTRIBUTION_PACKAGES: 'ca-certificates clang-tidy cmake default-jdk-headless git glslang-tools libeigen3-dev meson ninja-build pkg-config python3 unzip wget'
-    FDO_DISTRIBUTION_EXEC: 'env FDO_CI_CONCURRENT=${FDO_CI_CONCURRENT} bash .gitlab-ci/android_container_prep.sh'
+    FDO_DISTRIBUTION_EXEC: 'env FDO_CI_CONCURRENT=${FDO_CI_CONCURRENT} bash .gitlab-ci/android_container_prep.sh; '
 
 # Make Ubuntu jammy image
 ubuntu:jammy:container_prep:
@@ -221,6 +221,7 @@ ubuntu:jammy:container_prep:
 
   variables:
     FDO_DISTRIBUTION_PACKAGES: 'build-essential ca-certificates cmake curl debhelper devscripts dput-ng gettext-base git glslang-tools libbluetooth-dev libbsd-dev libceres-dev libcjson-dev libdbus-1-dev libdistro-info-perl libegl1-mesa-dev libeigen3-dev libgl1-mesa-dev libglvnd-dev libgstreamer-plugins-base1.0-dev libgstreamer1.0-dev libhidapi-dev libopencv-dev libsdl2-dev libsystemd-dev libudev-dev libusb-1.0-0-dev libuvc-dev libv4l-dev libvulkan-dev libwayland-dev libx11-dev libx11-xcb-dev libxcb-randr0-dev libxrandr-dev libxxf86vm-dev ninja-build pandoc patch pkg-config python3 unzip wayland-protocols wget'
+    FDO_DISTRIBUTION_EXEC: 'env FDO_CI_CONCURRENT=${FDO_CI_CONCURRENT} bash .gitlab-ci/install-rust.sh; '
 
 # Make Ubuntu noble image
 ubuntu:noble:container_prep:
@@ -232,6 +233,7 @@ ubuntu:noble:container_prep:
 
   variables:
     FDO_DISTRIBUTION_PACKAGES: 'build-essential ca-certificates cmake curl debhelper devscripts dput-ng gettext-base git glslang-tools libbluetooth-dev libbsd-dev libceres-dev libcjson-dev libdbus-1-dev libdistro-info-perl libegl1-mesa-dev libeigen3-dev libgl1-mesa-dev libglvnd-dev libgstreamer-plugins-base1.0-dev libgstreamer1.0-dev libhidapi-dev libopencv-dev libsdl2-dev libsystemd-dev libudev-dev libusb-1.0-0-dev libuvc-dev libv4l-dev libvulkan-dev libwayland-dev libx11-dev libx11-xcb-dev libxcb-randr0-dev libxrandr-dev libxxf86vm-dev ninja-build pandoc patch pkg-config python3 unzip wayland-protocols wget'
+    FDO_DISTRIBUTION_EXEC: 'env FDO_CI_CONCURRENT=${FDO_CI_CONCURRENT} bash .gitlab-ci/install-rust.sh; '
 
 # Make Arch image
 arch:container_prep:
@@ -242,8 +244,8 @@ arch:container_prep:
     - .fdo.container-build@arch # from ci-templates
 
   variables:
-    FDO_DISTRIBUTION_PACKAGES: 'base-devel bluez-libs ceres-solver check cjson clang cmake diffutils doxygen eigen gcc git glfw-x11 glslang glu graphviz gtk3 hidapi libbsd libusb libxrandr mesa meson ninja onnxruntime-cpu opencv patch pipewire-jack pkgconfig python-attrs python-setuptools python3 qt6-base v4l-utils vulkan-headers vulkan-icd-loader wayland wget wireplumber'
-    FDO_DISTRIBUTION_EXEC: 'env FDO_CI_CONCURRENT=${FDO_CI_CONCURRENT} bash .gitlab-ci/install-arch-additional-deps.sh'
+    FDO_DISTRIBUTION_PACKAGES: 'base-devel bluez-libs ceres-solver check cjson clang cmake corrosion diffutils doxygen eigen gcc git glfw-x11 glslang glu graphviz gtk3 hidapi libbsd libusb libxrandr mesa meson ninja onnxruntime-cpu opencv patch pipewire-jack pkgconfig python-attrs python-setuptools python3 qt6-base rust v4l-utils vulkan-headers vulkan-icd-loader wayland wget wireplumber'
+    FDO_DISTRIBUTION_EXEC: 'env FDO_CI_CONCURRENT=${FDO_CI_CONCURRENT} bash .gitlab-ci/install-arch-additional-deps.sh; '
 
 # Make Alpine image
 alpine:container_prep:
@@ -254,7 +256,7 @@ alpine:container_prep:
     - .fdo.container-build@alpine # from ci-templates
 
   variables:
-    FDO_DISTRIBUTION_PACKAGES: 'build-base cmake cmd:glslangValidator cmd:wayland-scanner doxygen eigen-dev eudev-dev graphviz libjpeg-turbo-dev libsurvive-dev libxrandr-dev mesa-dev opencv-dev openhmd-dev samurai sdl2-dev v4l-utils-dev vulkan-loader-dev wayland-dev wayland-protocols zlib-dev'
+    FDO_DISTRIBUTION_PACKAGES: 'build-base cmake cmd:glslangValidator cmd:wayland-scanner corrosion doxygen eigen-dev eudev-dev graphviz libjpeg-turbo-dev libsurvive-dev libxrandr-dev mesa-dev opencv-dev openhmd-dev rust samurai sdl2-dev v4l-utils-dev vulkan-loader-dev wayland-dev wayland-protocols zlib-dev'
 
 
 ###
@@ -686,6 +688,28 @@ arch:clang:
     - cd build && ctest --output-on-failure
 
 
+arch:rust-force:
+  stage: build
+  extends:
+    - .monado.image.arch
+
+  script:
+    - .gitlab-ci/prebuild.sh
+    - .gitlab-ci/ci-cmake-build.sh -DXRT_FORCE_RUST=True
+    - cd build && ctest --output-on-failure
+
+
+arch:rust-off:
+  stage: build
+  extends:
+    - .monado.image.arch
+
+  script:
+    - .gitlab-ci/prebuild.sh
+    - .gitlab-ci/ci-cmake-build.sh -DXRT_HAVE_RUST=False
+    - cd build && ctest --output-on-failure
+
+
 alpine:
   stage: build
   extends:
@@ -741,6 +765,40 @@ ndk:arm64-v8a:clang-tidy:
     - ndk:arm64-v8a
   script:
     - run-clang-tidy -quiet -allow-no-checks -p build
+
+arch:rust-format:
+  extends:
+    - .build-rules
+    - .monado.image.arch
+  stage: check
+  needs:
+    - arch
+  script:
+    - cargo fmt -- --check
+
+arch:rust-clippy:
+  extends:
+    - .build-rules
+    - .monado.image.arch
+  stage: check
+  needs:
+    - arch
+  script:
+    - .gitlab-ci/prebuild.sh
+    - .gitlab-ci/ci-cmake-build.sh -DXRT_FORCE_RUST=True
+    - cargo clippy -- -D warnings
+
+arch:rust-test:
+  extends:
+    - .build-rules
+    - .monado.image.arch
+  stage: check
+  needs:
+    - arch
+  script:
+    - .gitlab-ci/prebuild.sh
+    - .gitlab-ci/ci-cmake-build.sh -DXRT_FORCE_RUST=True
+    - cargo test
 
 
 debian:trixie:package:
