@@ -58,6 +58,11 @@ fdo_ci_templates_sha: 5cc6ded703fc990f9d055f0d948ffd4460a9ca40
   libdistro-info-perl:
   pandoc:
 
+.debian_formatting_packages:
+  &debian_formatting_packages
+  clang-tidy-20:
+  clang-format-20:
+
 # These config defines are used for all NDK builds
 .android_cmake_defines: &android_cmake_defines
   ANDROID_PLATFORM: 26
@@ -75,11 +80,11 @@ distributions:
       # This image does some extra work.
       - codename: trixie
         script: i386_and_proclamation_container_prep.sh
-        tag: "2026-09-15"
+        tag: "2026-12-09"
         deb_version_suffix: bpo13
         packages:
           <<: *default_debian_packages
-          clang-tidy:
+          <<: *debian_formatting_packages
           doxygen:
           graphviz:
           pipx:
@@ -133,14 +138,14 @@ distributions:
 
       - codename: bookworm
         script: i386_and_proclamation_container_prep.sh
-        tag: "2026-09-15"
+        tag: "2026-12-09"
         deb_version_suffix: bpo12
         packages:
           <<: *default_debian_packages
+          <<: *debian_formatting_packages
           pahole:
           python3-pip:
           codespell:
-          clang-format:
         build_jobs:
           - name: "debian:bookworm"
             pahole: true
@@ -159,7 +164,7 @@ distributions:
         distro_version: trixie
         repo_suffix: ndk
         script: android_container_prep.sh
-        tag: "2026-02-18"
+        tag: "2026-12-09"
         # This must match ext.sharedCompileSdk in build.gradle
         android_compile_sdk: 35
         # This must match buildscript.ext.buildToolsVersion in build.gradle
@@ -170,6 +175,7 @@ distributions:
         android_cli_tools: 13114758
 
         packages:
+          <<: *debian_formatting_packages
           git:
           wget:
           unzip:
@@ -182,7 +188,6 @@ distributions:
           ca-certificates:
           glslang-tools:
           default-jdk-headless:
-          clang-tidy:
         build_jobs:
           - name: "ndk:armeabi-v7a"
             cmake_defines:
