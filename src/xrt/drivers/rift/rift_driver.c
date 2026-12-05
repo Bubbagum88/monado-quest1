@@ -1537,11 +1537,10 @@ rift_hmd_frame_timestamp_callback(void *user_data,             //
 	 * has half an interval of margin each way, and one interval is added back to the timestamp it hands out. The
 	 * exposure that lands on is the one the search cannot reliably see, extrapolated across a single interval of a
 	 * clock that the HMD holds to well under a microsecond of that per frame.
-	 *
-	 * Frames with nothing in the window are left alone rather than guessed at.
 	 */
 	const time_duration_ns interval_ns = (time_duration_ns)hmd->tracking.frame_interval * U_TIME_1US_IN_NS;
 	const time_duration_ns window_ns = interval_ns / 2;
+	const time_duration_ns mid_exposure_offset_ns = (hmd->tracking.exposure_length * U_TIME_1US_IN_NS) / 2;
 
 	struct rift_exposure_event match = {0};
 	bool have_match = false;
@@ -1566,13 +1565,12 @@ rift_hmd_frame_timestamp_callback(void *user_data,             //
 
 	if (!have_match) {
 		// Either the clocks have not synchronized yet, so there is nothing to match against, or the frame
-		// landed between two exposures. Leaving the frame with the receive time the UVC driver already gave it
-		// is far better than attributing it to an exposure it may not belong to.
+		// landed between two exposures. We need sequence IDs to be accurate, so just drop the frame outright.
 		HMD_TRACE(hmd, "Frame with PTS %u matched no exposure", pts);
 		return false;
 	}
 
-	*out_timestamp = match.timestamp_ns + interval_ns;
+	*out_timestamp = match.timestamp_ns + interval_ns + mid_exposure_offset_ns;
 	*out_sequence_id = match.sequence_id + 1;
 
 	HMD_TRACE(hmd,
