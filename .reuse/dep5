@@ -14,6 +14,7 @@ Files: doc/changes/drivers/*
   doc/changes/doc/*
   doc/changes/big/*
   doc/changes/tracking/*
+  doc/changes/rust/*
 Copyright: 2020-2025, Collabora, Ltd. and the Monado contributors
 License: CC0-1.0
 Comment: Prevents needing a license header per fragment between releases.
