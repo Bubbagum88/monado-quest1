@@ -131,6 +131,8 @@ Events::trackedDeviceActivated(vr::TrackedDeviceIndex_t index)
 	    .data = {},
 	};
 
+	std::lock_guard lock(this->lock);
+
 	this->event_queue.push({.timestamp = os_monotonic_get_ns(), .event = event});
 }
 
@@ -144,12 +146,46 @@ Events::trackedDeviceUserInteractionStarted(vr::TrackedDeviceIndex_t index)
 	    .data = {},
 	};
 
+	std::lock_guard lock(this->lock);
+
+	this->event_queue.push({.timestamp = os_monotonic_get_ns(), .event = event});
+}
+
+void
+Events::trackedDeviceUserInteractionEnded(vr::TrackedDeviceIndex_t index)
+{
+	vr::VREvent_t event = {
+	    .eventType = vr::VREvent_TrackedDeviceUserInteractionEnded,
+	    .trackedDeviceIndex = index,
+	    .eventAgeSeconds = 0.f,
+	    .data = {},
+	};
+
+	std::lock_guard lock(this->lock);
+
+	this->event_queue.push({.timestamp = os_monotonic_get_ns(), .event = event});
+}
+
+void
+Events::trackedDeviceDeactivated(vr::TrackedDeviceIndex_t index)
+{
+	vr::VREvent_t event = {
+	    .eventType = vr::VREvent_TrackedDeviceDeactivated,
+	    .trackedDeviceIndex = index,
+	    .eventAgeSeconds = 0.f,
+	    .data = {},
+	};
+
+	std::lock_guard lock(this->lock);
+
 	this->event_queue.push({.timestamp = os_monotonic_get_ns(), .event = event});
 }
 
 xrt_result_t
 Events::handleSessionEvents(openvr_logger &logger)
 {
+	std::lock_guard lock(this->lock);
+
 	xrt_session_event xse = {};
 	while (true) {
 		xrt_result_t xret = xrt_session_poll_events(this->xs, &xse);
@@ -219,12 +255,17 @@ Events::handleSessionEvents(openvr_logger &logger)
 bool
 Events::pollEvent(openvr_logger &logger, vr::VREvent_t &out_event, uint32_t event_size)
 {
-	if (this->event_queue.empty()) {
-		return false;
-	}
+	Event event;
+	{
+		std::lock_guard lock(this->lock);
 
-	auto &event = this->event_queue.front();
-	this->event_queue.pop();
+		if (this->event_queue.empty()) {
+			return false;
+		}
+
+		event = this->event_queue.front();
+		this->event_queue.pop();
+	}
 
 	auto &vr_event = event.event;
 

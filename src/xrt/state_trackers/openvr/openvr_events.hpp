@@ -18,6 +18,7 @@
 
 #include "openvr_interfaces_unified.h"
 
+#include <mutex>
 #include <queue>
 
 
@@ -34,6 +35,9 @@ struct Events
 private: // Fields
 	xrt_session *xs{nullptr};
 
+	//! Protects @ref visible, @ref focused and @ref event_queue.
+	std::mutex lock{};
+
 	bool visible{false};
 	bool focused{false};
 
@@ -47,6 +51,12 @@ public: // Methods
 
 	void
 	trackedDeviceUserInteractionStarted(vr::TrackedDeviceIndex_t index);
+
+	void
+	trackedDeviceUserInteractionEnded(vr::TrackedDeviceIndex_t index);
+
+	void
+	trackedDeviceDeactivated(vr::TrackedDeviceIndex_t index);
 
 	//! Handles active XRT session events, and pushes corresponding OpenVR events to the event queue.
 	xrt_result_t
