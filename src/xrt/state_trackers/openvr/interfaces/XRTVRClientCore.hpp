@@ -159,6 +159,7 @@ public: // Fields
 	xrt_system_devices *xsysd{nullptr};
 	xrt_space_overseer *xso{nullptr};
 	xrt_system_compositor *xsysc{nullptr};
+	xrt_io_cache *xic{nullptr};
 
 	xrt_session *xs{nullptr};
 	xrt_compositor_native *xcn{nullptr};
