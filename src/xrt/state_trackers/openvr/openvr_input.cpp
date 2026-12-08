@@ -65,9 +65,10 @@ Input::getActionSetHandle(const std::string &name, vr::VRActionSetHandle_t &hand
 
 	auto it = this->action_set_handles.find(name);
 	if (it == this->action_set_handles.end()) {
-		handle = static_cast<vr::VRActionSetHandle_t>(xrt_atomic_s64_inc_return(&this->next_handle));
-		it = this->action_set_handles.emplace(name, handle).first;
+		auto new_handle = static_cast<vr::VRActionSetHandle_t>(xrt_atomic_s64_inc_return(&this->next_handle));
+		it = this->action_set_handles.emplace(name, new_handle).first;
 	}
+	handle = it->second;
 
 	return vr::EVRInputError::VRInputError_None;
 }
@@ -79,9 +80,10 @@ Input::getActionHandle(const std::string &name, vr::VRActionHandle_t &handle)
 
 	auto it = this->action_handles.find(name);
 	if (it == this->action_handles.end()) {
-		handle = static_cast<vr::VRActionHandle_t>(xrt_atomic_s64_inc_return(&this->next_handle));
-		it = this->action_handles.emplace(name, handle).first;
+		auto new_handle = static_cast<vr::VRActionHandle_t>(xrt_atomic_s64_inc_return(&this->next_handle));
+		it = this->action_handles.emplace(name, new_handle).first;
 	}
+	handle = it->second;
 
 	return vr::EVRInputError::VRInputError_None;
 }
@@ -93,9 +95,10 @@ Input::getInputSourceHandle(const std::string &path, vr::VRInputValueHandle_t &h
 
 	auto it = this->input_source_handles.find(path);
 	if (it == this->input_source_handles.end()) {
-		handle = static_cast<vr::VRInputValueHandle_t>(xrt_atomic_s64_inc_return(&this->next_handle));
-		it = this->input_source_handles.emplace(path, handle).first;
+		auto new_handle = static_cast<vr::VRInputValueHandle_t>(xrt_atomic_s64_inc_return(&this->next_handle));
+		it = this->input_source_handles.emplace(path, new_handle).first;
 	}
+	handle = it->second;
 
 	return vr::EVRInputError::VRInputError_None;
 }
