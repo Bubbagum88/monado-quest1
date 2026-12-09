@@ -72,10 +72,19 @@ constructObservation(SensorFusion *fusion,
 	xrt_pose Tcv_world_cam = sample.Txr_world_cam.value();
 	math_pose_convert_from_opencv(&Tcv_world_cam, &Tcv_world_cam);
 
+	bool prefer_pnp_seed;
+	switch (device.solve_type) {
+	case CONSTELLATION_SOLVE_TYPE_BLOB_LABELS:
+	case CONSTELLATION_SOLVE_TYPE_SHALLOW_CORRESPONDENCE_SEARCH:
+	case CONSTELLATION_SOLVE_TYPE_DEEP_CORRESPONDENCE_SEARCH: prefer_pnp_seed = true; break;
+	default: prefer_pnp_seed = false; break;
+	}
+
 	out_observation = {
 	    .camera_idx = sample.camera_index,
 	    .Tcv_world_cam = Tcv_world_cam,
 	    .Tcv_cam_device_seed = device.found_pose->Tcv_cam_device,
+	    .prefer_pnp_seed = prefer_pnp_seed,
 	    .points2d = {},
 	    .points3d = {},
 	    .num_points = 0,
@@ -804,14 +813,10 @@ private:
 };
 
 /*!
- * The observation-derived world pose of the device at `keyframe`, or `std::nullopt` if the keyframe holds no
- * observation of it.
- *
- * Where several cameras of the mosaic saw the device, the one with the most blobs wins: its PnP seed is the
- * best-conditioned of the set, and averaging across cameras would need a rotation mean this has no use for elsewhere.
+ * Returns the device observation which is the best-conditioned PnP solve (has the most points).
  */
-std::optional<xrt_pose>
-observedDevicePoseLocked(const Keyframe &keyframe)
+const DeviceObservation *
+bestObservationLocked(const Keyframe &keyframe)
 {
 	const DeviceObservation *best = nullptr;
 
@@ -824,11 +829,24 @@ observedDevicePoseLocked(const Keyframe &keyframe)
 	}
 
 	if (best == nullptr) {
+		return nullptr;
+	}
+
+	return best;
+}
+
+/*!
+ * Returns the world-space position of a device observation.
+ */
+std::optional<xrt_pose>
+observedDevicePoseLocked(const DeviceObservation *obs)
+{
+	if (obs == nullptr) {
 		return std::nullopt;
 	}
 
 	xrt_pose Tcv_world_device;
-	math_pose_transform(&best->Tcv_world_cam, &best->Tcv_cam_device_seed, &Tcv_world_device);
+	math_pose_transform(&obs->Tcv_world_cam, &obs->Tcv_cam_device_seed, &Tcv_world_device);
 	return Tcv_world_device;
 }
 
@@ -860,8 +878,8 @@ seedVelocityLocked(const SensorFusion &fusion, uint32_t keyframe_age, const xrt_
 	for (uint32_t age = keyframe_age; age-- > 0;) {
 		const Keyframe &newer = fusion.keyframeLocked(age);
 
-		if (auto p = observedDevicePoseLocked(newer)) {
-			Tcv_world_device_newer = *p;
+		if (auto p = observedDevicePoseLocked(bestObservationLocked(newer))) {
+			Tcv_world_device_newer = p.value();
 
 			newer_timestamp_ns = newer.timestamp_ns;
 			have_neighbour = true;
@@ -872,8 +890,8 @@ seedVelocityLocked(const SensorFusion &fusion, uint32_t keyframe_age, const xrt_
 	for (uint32_t age = keyframe_age + 1; age < fusion.num_keyframes; age++) {
 		const Keyframe &older = fusion.keyframeLocked(age);
 
-		if (auto p = observedDevicePoseLocked(older)) {
-			Tcv_world_device_older = *p;
+		if (auto p = observedDevicePoseLocked(bestObservationLocked(older))) {
+			Tcv_world_device_older = p.value();
 
 			older_timestamp_ns = older.timestamp_ns;
 			have_neighbour = true;
@@ -1406,7 +1424,9 @@ struct SensorFusionProblem
 
 	/*!
 	 * Seeds a keyframe's state and bias by IMU propagation from its
-	 * predecessor, falling back to PnP. Call oldest keyframe first.
+	 * predecessor, falling back to PnP if it's considered more trustworthy of a seed.
+	 *
+	 * Call oldest keyframe first.
 	 */
 	void
 	seedKeyframeLocked(SensorFusion &fusion,
@@ -1452,12 +1472,20 @@ struct SensorFusionProblem
 			return;
 		}
 
-		std::optional<xrt_pose> Tcv_world_model = observedDevicePoseLocked(fusion.keyframeLocked(keyframe_age));
+		const auto &keyframe = fusion.keyframeLocked(keyframe_age);
+
+		auto best_observation = bestObservationLocked(keyframe);
+		auto Tcv_world_model = observedDevicePoseLocked(best_observation);
 		if (Tcv_world_model.has_value()) {
 			const Vector3d velocity = seedVelocityLocked(fusion, keyframe_age, Tcv_world_model.value());
 
 			// PnP already gives the LED model pose.
 			PoseWithVelocity<double>(Tcv_world_model.value(), velocity).pack(keyframe_block.seedVec());
+		}
+
+		// Skip the IMU part if we're wanting to prefer the PnP seed here.
+		if (best_observation != nullptr && best_observation->prefer_pnp_seed) {
+			return;
 		}
 
 		// If we have an interval (almost always) and the right data parameters are seeded

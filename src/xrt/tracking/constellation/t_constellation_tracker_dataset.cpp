@@ -198,6 +198,7 @@ DataSerializer::write(const DeviceState &value)
 
 	this->write(value.Txr_world_device_prior);
 	this->write(value.found_pose);
+	this->write(static_cast<uint32_t>(value.solve_type));
 }
 
 void
@@ -209,6 +210,13 @@ DataSerializer::read(DeviceState &value)
 
 	this->read(value.Txr_world_device_prior);
 	this->read(value.found_pose);
+
+	uint32_t solve_type;
+	this->read(solve_type);
+	if (solve_type >= CONSTELLATION_SOLVE_TYPE_COUNT) {
+		throw std::runtime_error("Dataset device state has an invalid solve_type.");
+	}
+	value.solve_type = static_cast<t_constellation_tracker_solve_type>(solve_type);
 }
 
 // t_blob
