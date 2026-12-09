@@ -114,6 +114,40 @@ struct t_constellation_tracker_params
 
 /*!
  * @public @memberof t_constellation_tracker
+ *
+ * The solve path that was taken for a particular solve.
+ */
+enum t_constellation_tracker_solve_type
+{
+	CONSTELLATION_SOLVE_TYPE_INVALID,
+
+	//! The predicted prior of the pose matched the watched blobs (tight error bounds, requires less LEDs).
+	CONSTELLATION_SOLVE_TYPE_PREDICTED_PRIOR_TIGHT,
+	//! The predicted prior of the pose matched the watched blobs (loose error bounds, requires more LEDs).
+	CONSTELLATION_SOLVE_TYPE_PREDICTED_PRIOR_LOOSE,
+	//! The blob labels from the blobwatch were accepted.
+	CONSTELLATION_SOLVE_TYPE_BLOB_LABELS,
+	//! The last known pose of the device was tried and succeeded.
+	CONSTELLATION_SOLVE_TYPE_LAST_KNOWN_POSE,
+	//! A shallow search for valid poses on the watched blobs produced an accepted pose.
+	CONSTELLATION_SOLVE_TYPE_SHALLOW_CORRESPONDENCE_SEARCH,
+	//! A deep search for valid poses on the watched blobs produced an accepted pose.
+	CONSTELLATION_SOLVE_TYPE_DEEP_CORRESPONDENCE_SEARCH,
+
+	//! No solve. After doing RANSAC/optimization no blobs matched.
+	CONSTELLATION_SOLVE_TYPE_NO_BLOBS_AFTER_RANSAC,
+	//! No solve. It was seen too recently for a slow search to be attempted.
+	CONSTELLATION_SOLVE_TYPE_NO_SOLVE_SLOW_SKIPPED_SEEN_BY_OTHER_CAMERA,
+	//! No solve. A deep search is delayed until shallow fails for too long.
+	CONSTELLATION_SOLVE_TYPE_NO_SOLVE_DELAYED_DEEP,
+	//! No solve. All slow recovery strategies failed.
+	CONSTELLATION_SOLVE_TYPE_NO_SOLVE,
+
+	CONSTELLATION_SOLVE_TYPE_COUNT,
+};
+
+/*!
+ * @public @memberof t_constellation_tracker
  */
 int
 t_constellation_tracker_create(struct xrt_frame_context *xfctx,
