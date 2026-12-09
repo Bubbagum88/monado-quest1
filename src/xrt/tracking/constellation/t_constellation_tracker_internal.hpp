@@ -112,6 +112,9 @@ struct DeviceState
 	//! The final found pose of the device in this specific sample.
 	std::optional<FoundDevicePose> found_pose{std::nullopt};
 
+	//! The type of solve this run has found.
+	t_constellation_tracker_solve_type solve_type{CONSTELLATION_SOLVE_TYPE_NO_SOLVE};
+
 	//! Whether the device needs to have the slow processing thread run over it
 	bool needs_slow_processing{false};
 };
@@ -283,7 +286,8 @@ public: // Methods (t_constellation_tracker.cpp)
 	              DeviceState &device_state,
 	              bool need_matching_ids,
 	              const std::optional<xrt_space_relation> &Tcv_cam_device_prior,
-	              const xrt_pose &Tcv_cam_device_candidate);
+	              const xrt_pose &Tcv_cam_device_candidate,
+	              t_constellation_tracker_solve_type solve_type);
 
 	bool
 	tryDeviceBlobRecovery(Device *device,
@@ -312,7 +316,8 @@ public: // Methods (t_constellation_tracker.cpp)
 	         Device *device,
 	         pose_metrics &score,
 	         const xrt_pose &Tcv_cam_device,
-	         bool was_optimized);
+	         bool was_optimized,
+	         t_constellation_tracker_solve_type solve_type);
 
 public: // Methods (constellation_debug_scribble.cpp)
 	void

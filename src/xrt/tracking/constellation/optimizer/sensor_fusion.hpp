@@ -79,6 +79,9 @@ struct DeviceObservation
 	//! The seed cam->device transform
 	xrt_pose Tcv_cam_device_seed;
 
+	//! Whether to prefer the provided PnP seed.
+	bool prefer_pnp_seed;
+
 	//! 2D observations
 	std::array<xrt_vec2, XRT_CONSTELLATION_MAX_LEDS_PER_DEVICE> points2d;
 	//! 3D model correspondences

@@ -506,7 +506,8 @@ Camera::tryDevicePose(Device *device,
                       DeviceState &device_state,
                       bool need_matching_ids,
                       const std::optional<xrt_space_relation> &Tcv_cam_device_prior,
-                      const xrt_pose &Tcv_cam_device_candidate)
+                      const xrt_pose &Tcv_cam_device_candidate,
+                      t_constellation_tracker_solve_type solve_type)
 {
 	bool success;
 	pose_metrics score;
@@ -553,7 +554,8 @@ Camera::tryDevicePose(Device *device,
 		    device,                   //
 		    score,                    //
 		    Tcv_cam_device_candidate, //
-		    false);                   // was_optimized
+		    false,                    // was_optimized
+		    solve_type);              //
 		return true;
 	}
 
@@ -669,13 +671,14 @@ Camera::tryDeviceBlobRecovery(Device *device,
 		CT_DEBUG(tracker, "Camera %p RANSAC-PnP recovered pose was good enough for device %d from %u blobs",
 		         (void *)this, device->id, sample.blob_count);
 
-		this->pushPose(     //
-		    sample,         //
-		    device_state,   //
-		    device,         //
-		    score,          //
-		    Tcv_cam_device, //
-		    true);          // was_optimized
+		this->pushPose(                            //
+		    sample,                                //
+		    device_state,                          //
+		    device,                                //
+		    score,                                 //
+		    Tcv_cam_device,                        //
+		    true,                                  // was_optimized
+		    CONSTELLATION_SOLVE_TYPE_BLOB_LABELS); //
 
 		return true;
 	} else {
@@ -796,9 +799,29 @@ Camera::processSampleSlow(CameraSample &sample)
 				continue;
 			}
 
+			DeviceState *device_state_ptr = sample.getDeviceState(device->id).value_or(nullptr);
+			// If there was no device state in the sample, that means this device appeared after the
+			// constellation tracker started this sample, so we need to fill out the device state here.
+			if (device_state_ptr == nullptr) {
+				device_state_ptr = &sample.putDeviceState(device->id);
+
+				// we need to do a slow process for this device since it wasn't present in the fast
+				// processing
+				device_state_ptr->needs_slow_processing = true;
+			}
+			DeviceState &device_state = *device_state_ptr;
+
+			if (!device_state.needs_slow_processing) {
+				// we already did a fast process for this device and it succeeded, so there is no need
+				// to do a slow search
+				continue;
+			}
+
+			bool shallow = pass == 0;
+
 			// Do a shallow search first go around
 			correspondence_search_flags search_flags =
-			    pass == 0 ? CS_FLAG_SHALLOW_SEARCH : CS_FLAG_DEEP_SEARCH;
+			    shallow ? CS_FLAG_SHALLOW_SEARCH : CS_FLAG_DEEP_SEARCH;
 
 			{
 				std::lock_guard<os::Mutex> lock(device->data_lock);
@@ -830,36 +853,22 @@ Camera::processSampleSlow(CameraSample &sample)
 						 * specific camera, and has been seen globally in the last 150ms, skip a
 						 * shallow search for it.
 						 */
+						device_state.solve_type =
+						    CONSTELLATION_SOLVE_TYPE_NO_SOLVE_SLOW_SKIPPED_SEEN_BY_OTHER_CAMERA;
 						continue;
 					} else if ((time_since_any_solve_ns < (U_TIME_1MS_IN_NS * 1000LL) ||
 					            this->shallow_searches_failed.load() < 10) &&
 					           (search_flags & CS_FLAG_DEEP_SEARCH)) {
 						// Don't do a deep search until a shallow search has failed for one full
 						// second, or we've failed less than 10 shallow searches for any device.
+						device_state.solve_type =
+						    CONSTELLATION_SOLVE_TYPE_NO_SOLVE_DELAYED_DEEP;
 						continue;
 					}
 				}
 			}
 
 			search_flags = (correspondence_search_flags)(search_flags | CS_FLAG_STOP_FOR_STRONG_MATCH);
-
-			DeviceState *device_state_ptr = sample.getDeviceState(device->id).value_or(nullptr);
-			// If there was no device state in the sample, that means this device appeared after the
-			// constellation tracker started this sample, so we need to fill out the device state here.
-			if (device_state_ptr == nullptr) {
-				device_state_ptr = &sample.putDeviceState(device->id);
-
-				// we need to do a slow process for this device since it wasn't present in the fast
-				// processing
-				device_state_ptr->needs_slow_processing = true;
-			}
-			DeviceState &device_state = *device_state_ptr;
-
-			if (!device_state.needs_slow_processing) {
-				// we already did a fast process for this device and it succeeded, so there is no need
-				// to do a slow search
-				continue;
-			}
 
 			xrt_pose Tcv_cam_device = XRT_POSE_IDENTITY;
 			if (device_state.Txr_world_device_prior.has_value() && Txr_world_cam.has_value()) {
@@ -909,12 +918,16 @@ Camera::processSampleSlow(CameraSample &sample)
 			    device->gravity_error_rad,                         //
 			    &score);                                           //
 			if (found_pose) {
+				const auto solve_type = shallow ? CONSTELLATION_SOLVE_TYPE_SHALLOW_CORRESPONDENCE_SEARCH
+				                                : CONSTELLATION_SOLVE_TYPE_DEEP_CORRESPONDENCE_SEARCH;
+
 				this->pushPose(sample,         //
 				               device_state,   //
 				               device,         //
 				               score,          //
 				               Tcv_cam_device, //
-				               false);         // was_optimized
+				               false,          // was_optimized
+				               solve_type);    //
 
 				// We found a pose for this device in this sample
 				device_state.needs_slow_processing = false;
@@ -925,6 +938,9 @@ Camera::processSampleSlow(CameraSample &sample)
 				if (search_flags & CS_FLAG_SHALLOW_SEARCH) {
 					any_shallow_failed = true;
 				}
+
+				// No solve was found. May get overwritten by the next iteration
+				device_state.solve_type = CONSTELLATION_SOLVE_TYPE_NO_SOLVE;
 			}
 		}
 	}
@@ -1052,13 +1068,14 @@ Camera::processSampleFast(CameraSample &sample)
 		 * if we have a valid prior pose, try to use it for fast matching, allowing down to 3 LEDs, but with
 		 * tight reprojection error checking against prior
 		 */
-		if (Tcv_cam_device_predicted.has_value() &&       //
-		    this->tryDevicePose(device,                   //
-		                        sample,                   //
-		                        device_state,             //
-		                        false,                    // need_matching_ids
-		                        Tcv_cam_device_predicted, //
-		                        Tcv_cam_device_predicted.value().pose)) {
+		if (Tcv_cam_device_predicted.has_value() &&             //
+		    this->tryDevicePose(device,                         //
+		                        sample,                         //
+		                        device_state,                   //
+		                        false,                          // need_matching_ids
+		                        Tcv_cam_device_predicted,       //
+		                        Tcv_cam_device_predicted->pose, //
+		                        CONSTELLATION_SOLVE_TYPE_PREDICTED_PRIOR_TIGHT)) {
 			CT_DEBUG(tracker, "Fast processing for device %d succeeded with predicted pose", device->id);
 			continue; // try the next device, we found a pose!
 		}
@@ -1067,13 +1084,14 @@ Camera::processSampleFast(CameraSample &sample)
 		 * if we have a valid prior pose, try to use it for fast matching, requiring more LEDs, but with looser
 		 * reprojection error checking against the prior
 		 */
-		if (Tcv_cam_device_predicted.has_value() && //
-		    this->tryDevicePose(device,             //
-		                        sample,             //
-		                        device_state,       //
-		                        false,              // need_matching_ids
-		                        std::nullopt,       //
-		                        Tcv_cam_device_predicted.value().pose)) {
+		if (Tcv_cam_device_predicted.has_value() &&             //
+		    this->tryDevicePose(device,                         //
+		                        sample,                         //
+		                        device_state,                   //
+		                        false,                          // need_matching_ids
+		                        std::nullopt,                   //
+		                        Tcv_cam_device_predicted->pose, //
+		                        CONSTELLATION_SOLVE_TYPE_PREDICTED_PRIOR_LOOSE)) {
 			CT_DEBUG(tracker, "Fast processing for device %d succeeded with predicted pose", device->id);
 			continue; // try the next device, we found a pose!
 		}
@@ -1103,13 +1121,14 @@ Camera::processSampleFast(CameraSample &sample)
 			}
 		}
 
-		if (Tcv_cam_device_last_known.has_value() &&      //
-		    this->tryDevicePose(device,                   //
-		                        sample,                   //
-		                        device_state,             //
-		                        true,                     // need_matching_ids
-		                        Tcv_cam_device_predicted, //
-		                        Tcv_cam_device_last_known.value())) {
+		if (Tcv_cam_device_last_known.has_value() &&               //
+		    this->tryDevicePose(device,                            //
+		                        sample,                            //
+		                        device_state,                      //
+		                        true,                              // need_matching_ids
+		                        Tcv_cam_device_predicted,          //
+		                        Tcv_cam_device_last_known.value(), //
+		                        CONSTELLATION_SOLVE_TYPE_LAST_KNOWN_POSE)) {
 			CT_DEBUG(tracker, "Fast processing for device %d succeeded with last known pose", device->id);
 			continue; // try the next device, we found a pose!
 		}
@@ -1157,7 +1176,8 @@ Camera::pushPose(CameraSample &camera_sample,
                  Device *device,
                  pose_metrics &score,
                  const xrt_pose &Tcv_cam_device_initial,
-                 bool was_optimized)
+                 bool was_optimized,
+                 t_constellation_tracker_solve_type solve_type)
 {
 	// We should never find two poses for the same device in a single frame
 	assert(device_state.found_pose.has_value() == false);
@@ -1233,6 +1253,8 @@ Camera::pushPose(CameraSample &camera_sample,
 		// If after RANSAC and optimization no blobs remain, skip, so that we aren't putting an invalid pose
 		// into the fusion/latest field.
 		if (num_blobs_for_device(camera_sample, device->id) == 0) {
+			device_state.solve_type = CONSTELLATION_SOLVE_TYPE_NO_BLOBS_AFTER_RANSAC;
+
 			return;
 		}
 
@@ -1280,6 +1302,7 @@ Camera::pushPose(CameraSample &camera_sample,
 	    .Tcv_cam_device = Tcv_cam_device,
 	    .average_blob_brightness = average_brightness,
 	};
+	device_state.solve_type = solve_type;
 
 	auto Txr_world_cam = camera_sample.Txr_world_cam;
 
