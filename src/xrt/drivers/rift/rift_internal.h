@@ -685,14 +685,22 @@ enum rift_touch_controller_input
 	RIFT_TOUCH_CONTROLLER_INPUT_AIM_POSE = 13,
 	RIFT_TOUCH_CONTROLLER_INPUT_TRIGGER_PROXIMITY = 14,
 	RIFT_TOUCH_CONTROLLER_INPUT_THUMB_PROXIMITY = 15,
-	RIFT_TOUCH_CONTROLLER_INPUT_COUNT = 16,
+	RIFT_TOUCH_CONTROLLER_INPUT_PALM_POSE = 16,
+	RIFT_TOUCH_CONTROLLER_INPUT_COUNT,
 };
 
 struct rift_touch_controller_led
 {
+	//! The position of the LED, in meters
 	struct xrt_vec3 position;
+	//! The normal of the LED, in meters
 	struct xrt_vec3 normal;
-	struct xrt_vec3 angles;
+	//! The loose angle, used for dropping ambiguous matches/RANSAC.
+	float loose_angle_rad;
+	//! The tight angle, used for general scoring/matching.
+	float tight_angle_rad;
+	//! The lensing model to use for this specific LED, -1 means no lensing model.
+	int lensing_model;
 };
 
 struct rift_touch_controller_calibration
@@ -717,10 +725,15 @@ struct rift_touch_controller_calibration
 	float accel_calibration[3][3];
 	struct xrt_vec3 accel_offset;
 
-	struct xrt_vec3 imu_position;
+	//! The offset from the IMU -> JSON model space.
+	struct xrt_vec3 T_model_imu;
 
 	size_t num_leds;
 	struct rift_touch_controller_led *leds;
+
+	struct t_constellation_tracker_led_model tracker_led_model;
+
+	struct xrt_imu_noise_calibration imu_noise_calibration;
 };
 
 struct rift_touch_controller_input_state
@@ -741,11 +754,14 @@ struct rift_touch_controller_input_state
  * A Rift Touch controller device.
  *
  * @implements xrt_device
+ * @implements xrt_frame_node
+ * @implements t_constellation_tracker_device
  */
 struct rift_touch_controller
 {
 	struct xrt_device base;
 	struct xrt_frame_node node;
+	struct t_constellation_tracker_device constellation_device;
 
 	struct rift_hmd *hmd;
 
@@ -769,8 +785,16 @@ struct rift_touch_controller
 
 		struct m_clock_windowed_skew_tracker *clock_tracker;
 
+		t_constellation_device_id_t constellation_device_id;
+
 		bool calibration_read;
 		struct rift_touch_controller_calibration calibration;
+		struct xrt_imu_sink *constellation_imu_sink;
+
+		//! Whether the controller was added to the constellation tracker, locked by @ref mutex.
+		bool use_constellation_poses;
+		//! The pose of the JSON model origin (the hand pose origin) relative to the IMU, locked by @ref mutex.
+		struct xrt_pose T_imu_model;
 
 		struct
 		{
