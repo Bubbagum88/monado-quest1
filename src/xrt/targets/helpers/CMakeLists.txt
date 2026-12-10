@@ -13,3 +13,7 @@ target_link_libraries(
 		base
 	)
 target_include_directories(target_helpers PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+
+if(XRT_BUILD_DRIVER_CV1TOUCH)
+	target_link_libraries(target_helpers PRIVATE drv_cv1touch)
+endif()

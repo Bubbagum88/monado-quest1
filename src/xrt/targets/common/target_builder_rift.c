@@ -43,6 +43,10 @@
 #include "contactglove/contactglove_interface.h"
 #endif
 
+#ifdef XRT_BUILD_DRIVER_CV1TOUCH
+#include "cv1touch/cv1touch_interface.h"
+#endif
+
 
 /*
  *
@@ -163,14 +167,23 @@ rift_estimate_system(struct xrt_builder *xb,
 	struct xrt_prober_device *dev =
 	    u_builder_find_prober_device(xpdevs, xpdev_count, OCULUS_VR_VID, OCULUS_CV1_PID, XRT_BUS_TYPE_USB);
 	if (dev != NULL && rift_is_oculus(xp, dev)) {
-		estimate->certain.head = true;
+#ifdef XRT_BUILD_DRIVER_CV1TOUCH
+		if (cv1touch_is_running()) {
+			U_LOG_IFL_I(rb->log_level,
+			            "Skipping Rift CV1 because cv1touchd is running (set XRT_CV1TOUCH_ENABLE=0 to use "
+			            "the rift driver)");
+		} else
+#endif
+		{
+			estimate->certain.head = true;
 
-		// We *might* have controllers
-		estimate->maybe.left = true;
-		estimate->maybe.right = true;
+			// We *might* have controllers
+			estimate->maybe.left = true;
+			estimate->maybe.right = true;
 
-		// We *might* have a tracker and a remote
-		estimate->maybe.extra_device_count = 2;
+			// We *might* have a tracker and a remote
+			estimate->maybe.extra_device_count = 2;
+		}
 	}
 
 	dev = u_builder_find_prober_device(xpdevs, xpdev_count, OCULUS_VR_VID, OCULUS_DK2_PID, XRT_BUS_TYPE_USB);
@@ -384,8 +397,14 @@ rift_open_system_impl(struct xrt_builder *xb,
 
 	enum rift_variant variant = RIFT_VARIANT_CV1;
 
-	struct xrt_prober_device *head_xpdev =
-	    u_builder_find_prober_device(xpdevs, xpdev_count, OCULUS_VR_VID, OCULUS_CV1_PID, XRT_BUS_TYPE_USB);
+	struct xrt_prober_device *head_xpdev = NULL;
+#ifdef XRT_BUILD_DRIVER_CV1TOUCH
+	if (!cv1touch_is_running())
+#endif
+	{
+		head_xpdev =
+		    u_builder_find_prober_device(xpdevs, xpdev_count, OCULUS_VR_VID, OCULUS_CV1_PID, XRT_BUS_TYPE_USB);
+	}
 
 	// If there's no CV1, search for a DK2
 	if (head_xpdev == NULL) {

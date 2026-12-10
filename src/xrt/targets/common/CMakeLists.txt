@@ -100,6 +100,10 @@ if(XRT_BUILD_DRIVER_CONTACTGLOVE)
 	target_link_libraries(target_lists PRIVATE drv_contactglove)
 endif()
 
+if(XRT_BUILD_DRIVER_CV1TOUCH)
+	target_link_libraries(target_lists PRIVATE drv_cv1touch)
+endif()
+
 target_link_libraries(target_lists PRIVATE drv_cemu)
 
 if(XRT_BUILD_DRIVER_DAYDREAM)
