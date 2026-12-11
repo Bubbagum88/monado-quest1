@@ -25,6 +25,7 @@
 #include "shared/ipc_message_channel.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
 #include <assert.h>
@@ -68,8 +69,15 @@ handle_from_wire(int64_t wire)
 	return reinterpret_cast<HANDLE>(static_cast<intptr_t>(wire));
 }
 
+//! DXGI handles are marked by an odd value and are passed as is, not duplicated.
+static bool
+is_dxgi_handle(HANDLE handle)
+{
+	return (reinterpret_cast<uintptr_t>(handle) & 1) != 0;
+}
+
 static HANDLE
-open_target_process_dup_handle(struct ipc_message_channel *imc)
+open_client_process_dup_handle(struct ipc_message_channel *imc)
 {
 	DWORD flags;
 	if (!GetNamedPipeInfo(imc->ipc_handle, &flags, NULL, NULL, NULL)) {
@@ -87,21 +95,106 @@ open_target_process_dup_handle(struct ipc_message_channel *imc)
 			return NULL;
 		}
 	} else {
-		if (!GetNamedPipeServerProcessId(imc->ipc_handle, &pid)) {
-			DWORD err = GetLastError();
-			IPC_ERROR(imc, "GetNamedPipeServerProcessId(%p) failed: %lu %s", imc->ipc_handle, err,
-			          ipc_winerror(err));
-			return NULL;
-		}
+		// The server duplicates both ways, as an unelevated client can't open an elevated server.
+		return GetCurrentProcess();
 	}
 
-	HANDLE h = OpenProcess(PROCESS_DUP_HANDLE, false, pid);
-	if (!h) {
+	// Open as the client, so a wrong PID gives nothing the client couldn't open itself.
+	if (!ImpersonateNamedPipeClient(imc->ipc_handle)) {
 		DWORD err = GetLastError();
+		IPC_ERROR(imc, "ImpersonateNamedPipeClient(%p) failed: %lu %s", imc->ipc_handle, err,
+		          ipc_winerror(err));
+		return NULL;
+	}
+	HANDLE h = OpenProcess(PROCESS_DUP_HANDLE, false, pid);
+	DWORD err = GetLastError();
+	if (!RevertToSelf()) {
+		DWORD revert_err = GetLastError();
+		IPC_ERROR(imc, "RevertToSelf failed: %lu %s", revert_err, ipc_winerror(revert_err));
+		abort(); // Must not go on as the client.
+	}
+	if (!h) {
 		IPC_ERROR(imc, "OpenProcess(PROCESS_DUP_HANDLE, pid %lu) failed: %lu %s", pid, err, ipc_winerror(err));
 	}
 
 	return h;
+}
+
+static void
+close_handles(struct ipc_message_channel *imc, HANDLE process, const HANDLE *handles, uint32_t handle_count)
+{
+	for (uint32_t i = 0; i < handle_count; i++) {
+		if (!is_dxgi_handle(handles[i]) &&
+		    !DuplicateHandle(process, handles[i], NULL, NULL, 0, false, DUPLICATE_CLOSE_SOURCE)) {
+			DWORD err = GetLastError();
+			IPC_ERROR(imc, "Closing handle %p failed: %lu %s", handles[i], err, ipc_winerror(err));
+		}
+	}
+}
+
+static bool
+duplicate_handles(struct ipc_message_channel *imc,
+                  HANDLE from_process,
+                  HANDLE to_process,
+                  const HANDLE *handles,
+                  HANDLE *out_handles,
+                  uint32_t handle_count,
+                  bool pass_odd)
+{
+	for (uint32_t i = 0; i < handle_count; i++) {
+		HANDLE handle = handles[i];
+		if (pass_odd && is_dxgi_handle(handle)) {
+			out_handles[i] = handle;
+		} else if (!DuplicateHandle(from_process, handle, to_process, &out_handles[i], 0, false,
+		                            DUPLICATE_SAME_ACCESS)) {
+			DWORD err = GetLastError();
+			IPC_ERROR(imc, "DuplicateHandle(%p) failed: %lu %s", handle, err, ipc_winerror(err));
+			close_handles(imc, to_process, out_handles, i);
+			return false;
+		}
+	}
+	return true;
+}
+
+static xrt_result_t
+receive_handles(struct ipc_message_channel *imc,
+                void *out_data,
+                size_t size,
+                HANDLE *out_handles,
+                uint32_t handle_count,
+                bool pass_odd)
+{
+	auto rc = ipc_receive(imc, out_data, size);
+	if (rc != XRT_SUCCESS) {
+		return rc;
+	}
+	if (!handle_count) {
+		return ipc_receive(imc, out_handles, 0);
+	}
+
+	std::vector<int64_t> wire(handle_count);
+	rc = ipc_receive(imc, wire.data(), wire.size() * sizeof(*wire.data()));
+	if (rc != XRT_SUCCESS) {
+		return rc;
+	}
+	for (uint32_t i = 0; i < handle_count; i++) {
+		out_handles[i] = handle_from_wire(wire[i]);
+	}
+
+	HANDLE client_process = open_client_process_dup_handle(imc);
+	if (!client_process) {
+		return XRT_ERROR_IPC_FAILURE;
+	}
+
+	HANDLE current_process = GetCurrentProcess();
+	if (client_process == current_process) {
+		return XRT_SUCCESS;
+	}
+
+	bool ok =
+	    duplicate_handles(imc, client_process, current_process, out_handles, out_handles, handle_count, pass_odd);
+	CloseHandle(client_process);
+	return ok ? XRT_SUCCESS : XRT_ERROR_IPC_FAILURE;
 }
 
 
@@ -155,23 +248,7 @@ xrt_result_t
 ipc_receive_handles(
     struct ipc_message_channel *imc, void *out_data, size_t size, HANDLE *out_handles, uint32_t handle_count)
 {
-	auto rc = ipc_receive(imc, out_data, size);
-	if (rc != XRT_SUCCESS) {
-		return rc;
-	}
-	if (!handle_count) {
-		return ipc_receive(imc, out_handles, 0);
-	}
-
-	std::vector<int64_t> wire(handle_count);
-	rc = ipc_receive(imc, wire.data(), wire.size() * sizeof(*wire.data()));
-	if (rc != XRT_SUCCESS) {
-		return rc;
-	}
-	for (uint32_t i = 0; i < handle_count; i++) {
-		out_handles[i] = handle_from_wire(wire[i]);
-	}
-	return XRT_SUCCESS;
+	return receive_handles(imc, out_data, size, out_handles, handle_count, false);
 }
 
 xrt_result_t
@@ -187,32 +264,30 @@ ipc_send_handles(
 		return ipc_send(imc, nullptr, 0);
 	}
 
-	HANDLE target_process = open_target_process_dup_handle(imc);
-	if (!target_process) {
-		DWORD err = GetLastError();
-		IPC_ERROR(imc, "open_target_process_dup_handle failed: %lu %s", err, ipc_winerror(err));
+	HANDLE client_process = open_client_process_dup_handle(imc);
+	if (!client_process) {
 		return XRT_ERROR_IPC_FAILURE;
 	}
 
 	HANDLE current_process = GetCurrentProcess();
-	std::vector<int64_t> v;
-	v.reserve(handle_count);
-	for (uint32_t i = 0; i < handle_count; i++) {
-		HANDLE handle;
-		if ((size_t)handles[i] & 1) {
-			// This handle cannot be duplicated.
-			handle = handles[i];
-		} else if (!DuplicateHandle(current_process, handles[i], target_process, &handle, 0, false,
-		                            DUPLICATE_SAME_ACCESS)) {
-			DWORD err = GetLastError();
-			IPC_ERROR(imc, "DuplicateHandle(%p) failed: %lu %s", handles[i], err, ipc_winerror(err));
-			CloseHandle(target_process);
-			return XRT_ERROR_IPC_FAILURE;
-		}
-		v.push_back(handle_to_wire(handle));
+	bool duplicate = client_process != current_process;
+	std::vector<HANDLE> copies(handles, handles + handle_count);
+	if (duplicate &&
+	    !duplicate_handles(imc, current_process, client_process, handles, copies.data(), handle_count, true)) {
+		CloseHandle(client_process);
+		return XRT_ERROR_IPC_FAILURE;
 	}
-	CloseHandle(target_process);
-	return ipc_send(imc, v.data(), v.size() * sizeof(*v.data()));
+
+	std::vector<int64_t> wire(handle_count);
+	for (uint32_t i = 0; i < handle_count; i++) {
+		wire[i] = handle_to_wire(copies[i]);
+	}
+	xret = ipc_send(imc, wire.data(), wire.size() * sizeof(*wire.data()));
+	if (xret != XRT_SUCCESS && duplicate) {
+		close_handles(imc, client_process, copies.data(), handle_count);
+	}
+	CloseHandle(client_process);
+	return xret;
 }
 
 
@@ -269,7 +344,7 @@ ipc_receive_handles_graphics_buffer(struct ipc_message_channel *imc,
                                     xrt_graphics_buffer_handle_t *out_handles,
                                     uint32_t handle_count)
 {
-	return ipc_receive_handles(imc, out_data, size, out_handles, handle_count);
+	return receive_handles(imc, out_data, size, out_handles, handle_count, true);
 }
 
 xrt_result_t
