@@ -36,7 +36,7 @@
             ninja
 
             # Needed for running things in ./scripts
-            clang-tools
+            llvmPackages_20.clang-tools
             cmake-format
             codespell
             # Recommended for debugging
