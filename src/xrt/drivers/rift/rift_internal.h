@@ -774,12 +774,14 @@ struct rift_touch_controller
 
 		struct
 		{
+			//! The requested vibration, locked by @ref mutex. Stopped when `end_time_ns` has passed.
 			timepoint_ns end_time_ns;
 			bool high_freq;
 			float amplitude;
 
+			//! What the controller was last told to do, only touched by the radio thread.
 			bool set_enabled;
-			float set_amplitude;
+			uint8_t set_amplitude;
 			bool set_high_freq;
 		} haptic;
 	} input;
@@ -860,9 +862,21 @@ struct rift_radio_command_data_read_flash
 	flash_read_callback_t read_callback;
 };
 
+struct rift_radio_command_data_send_haptics
+{
+	//! The controller the command was sent to.
+	struct rift_touch_controller *controller;
+
+	//! The vibration the controller is set to once the command completes.
+	bool enabled;
+	bool high_freq;
+	uint8_t amplitude;
+};
+
 union rift_radio_command_data {
 	struct rift_radio_command_data_read_serial read_serial;
 	struct rift_radio_command_data_read_flash read_flash;
+	struct rift_radio_command_data_send_haptics send_haptics;
 };
 
 //! How many past exposures a frame can be matched against. At ~60 Hz this is a little over a quarter second.
