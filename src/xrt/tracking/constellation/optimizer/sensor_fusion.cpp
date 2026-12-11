@@ -130,7 +130,8 @@ constexpr double kMaxSeedVelocityMetersPerSecond = 10.0;
 
 /*!
  * Longest IMU interval to propagate a position seed across, roughly how long until we can no longer trust the dead
- * reckoned position in favour of the PnP position.
+ * reckoned position in favour of the PnP position. Also used as the period to determine when a device is no longer
+ * being actively tracked instead of dead reckoned.
  */
 constexpr double kMaxSeedPositionPropagationSeconds = 0.5;
 
@@ -1083,11 +1084,32 @@ integrateToTimestampHistory(const double world_gravity_mag,
 
 		Q_world_model = (Q_world_imu * Q_model_imu.conjugate()).normalized();
 
+		double dt_from_solve_time_s = time_ns_to_s(pose_ns - inout_solve.solve_time_ns);
+		bool tracked = dt_from_solve_time_s < kMaxSeedPositionPropagationSeconds;
+		bool position_valid = dt_from_solve_time_s < kMaxTimeBetweenKeyframesSeconds;
+
+		// These are always valid (we trust orientational dead reckoning)
+		int flags = XRT_SPACE_RELATION_ORIENTATION_VALID_BIT | XRT_SPACE_RELATION_ORIENTATION_TRACKED_BIT |
+		            XRT_SPACE_RELATION_ANGULAR_VELOCITY_VALID_BIT;
+
+		/*
+		 * After some amount of time, the position is no longer trustworthy, and neither is the velocity since
+		 * it is noisier and accumulates error faster.
+		 */
+		if (position_valid) {
+			flags |= XRT_SPACE_RELATION_POSITION_VALID_BIT;
+			flags |= XRT_SPACE_RELATION_LINEAR_VELOCITY_VALID_BIT;
+		}
+		/*
+		 * After some amount of time, we can no longer consider the position strictly "tracked",
+		 * instead it is being dead reckoning and "inferred", as the spec uses the word.
+		 */
+		if (tracked) {
+			flags |= XRT_SPACE_RELATION_POSITION_TRACKED_BIT;
+		}
+
 		xrt_space_relation relation = {
-		    .relation_flags = static_cast<xrt_space_relation_flags>(
-		        XRT_SPACE_RELATION_ORIENTATION_VALID_BIT | XRT_SPACE_RELATION_POSITION_VALID_BIT |
-		        XRT_SPACE_RELATION_LINEAR_VELOCITY_VALID_BIT | XRT_SPACE_RELATION_ANGULAR_VELOCITY_VALID_BIT |
-		        XRT_SPACE_RELATION_ORIENTATION_TRACKED_BIT | XRT_SPACE_RELATION_POSITION_TRACKED_BIT),
+		    .relation_flags = static_cast<xrt_space_relation_flags>(flags),
 		    .pose = XRT_POSE_IDENTITY,
 		    .linear_velocity = XRT_VEC3_ZERO,
 		    .angular_velocity = XRT_VEC3_ZERO,
@@ -3357,6 +3379,7 @@ SensorFusion::tickLocked(bool have_new_input)
 		}
 
 		this->device.latest_solve = DeviceSolveState{
+		    .solve_time_ns = keyframe.timestamp_ns,
 		    .time_ns = keyframe.timestamp_ns,
 		    .Tcv_world_device = keyframe.device.Tcv_world_device,
 		    .Qcv_world_device = keyframe.device.Qcv_world_device,

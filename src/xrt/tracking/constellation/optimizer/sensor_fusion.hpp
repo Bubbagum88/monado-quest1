@@ -221,7 +221,10 @@ struct DeviceImuCalibration
 
 struct DeviceSolveState
 {
-	//! The time of the solve
+	//! The time this pose was originally solved at before dead reckoning.
+	timepoint_ns solve_time_ns;
+
+	//! The time of the pose
 	timepoint_ns time_ns;
 	//! The position component of the world -> LED model pose at the solve
 	xrt_vec3_f64 Tcv_world_device;
