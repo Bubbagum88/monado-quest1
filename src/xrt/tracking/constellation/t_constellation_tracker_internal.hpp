@@ -21,6 +21,7 @@
 #include "util/u_sink.h"
 #include "util/u_frame.h"
 #include "util/u_frame_scribble.h"
+#include "util/u_template_historybuf.hpp"
 
 #include "glue/g_blob_sink.hpp"
 #include "glue/g_frame_node.hpp"
@@ -384,7 +385,6 @@ public: // Fields
 	//       Right now we just hardcode them since we don't have any real sensor fusion.
 	xrt_vec3 prior_pos_error{MIN_POS_ERROR, MIN_POS_ERROR, MIN_POS_ERROR};
 	xrt_vec3 prior_rot_error{MIN_ROT_ERROR, MIN_ROT_ERROR, MIN_ROT_ERROR};
-	float gravity_error_rad{MIN_ROT_ERROR}; /* Gravity vector uncertainty in radians 0..M_PI */
 
 	mutable os::Mutex data_lock;
 	struct
@@ -410,6 +410,10 @@ public: // Methods
 	//! @note The interface expects non-const but we don't need to mutate it, it's source-compatible
 	void
 	pushImu(const xrt_imu_sample &sample);
+
+	//! Whether a pose agrees with the IMU's gravity. Also true when there is no gravity or camera pose to check.
+	bool
+	gravityAgrees(CameraSample &sample, const xrt_pose &Tcv_cam_device, float tolerance_rad) const;
 };
 
 /*!

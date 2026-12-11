@@ -21,6 +21,8 @@
 #include "imu_preintegration.hpp"
 #include "covariance_relation_history.hpp"
 
+#include "util/u_template_historybuf.hpp"
+
 #include <array>
 #include <atomic>
 #include <ceres/context.h>
@@ -220,6 +222,72 @@ struct DeviceImuCalibration
 
 	//! The LED model -> IMU rotation.
 	xrt_quat_f64 Qcv_model_imu XRT_QUAT_IDENTITY;
+};
+
+/*!
+ * Estimates world up in the device's LED model frame, for checking that camera poses are upright.
+ *
+ * Fed by the IMU thread, updated by the fusion thread after each solve, and read by the camera threads.
+ */
+struct DeviceGravityHistory
+{
+public: // Fields
+	//! World up at a single point in time, in the device's OpenCV LED model frame.
+	struct Entry
+	{
+		timepoint_ns timestamp_ns;
+		Eigen::Vector3d up_vec;
+		bool valid;
+	};
+
+	//! Enough for 256ms of samples from a 1000hz IMU.
+	static constexpr size_t kMaxEntries = 256;
+	//! Entries older than this relative to the requested time are not used.
+	static constexpr time_duration_ns kMaxEntryAgeNs = 100 * U_TIME_1MS_IN_NS;
+
+	//! How long the fusion has to have been solving before its orientation is trusted for up.
+	static constexpr time_duration_ns kMinTrustedSolveSpanNs = 5 * U_TIME_1S_IN_NS;
+	//! How long the dead reckoned orientation stays trusted after the last solve.
+	static constexpr time_duration_ns kMaxTrustedReckonNs = 30 * U_TIME_1S_IN_NS;
+
+	// Filter state, only touched by the IMU thread.
+	timepoint_ns first_sample{0};
+	timepoint_ns last_sample{0};
+	Eigen::Vector3d gravity_vec{0, -MATH_GRAVITY_M_S2, 0};
+
+	//! Protects everything below.
+	mutable os::Mutex lock;
+	auxiliary::util::HistoryBuffer<Entry, kMaxEntries> entries{};
+
+	//! The latest solved IMU calibration, so the filter runs on calibrated samples.
+	DeviceImuCalibration imu_calibration{};
+
+	//! The first and latest solve since the fusion was last reset, 0 when there hasn't been one.
+	timepoint_ns first_solve_ns{0};
+	timepoint_ns latest_solve_ns{0};
+
+public: // Methods
+	//! Feeds an IMU sample in OpenCV conventions through the filter, call from the IMU thread.
+	void
+	handle(const xrt_imu_sample &cv_sample);
+
+	void
+	reset();
+
+	void
+	setImuCalibration(const DeviceImuCalibration &calibration);
+
+	//! Records a solve at @p solve_ns, or forgets them all when @p solve_ns is 0.
+	void
+	setSolve(timepoint_ns solve_ns);
+
+	//! Whether the fusion has been solving for long enough, recently enough, to take its orientation as up.
+	bool
+	trustsFusion(timepoint_ns when_ns) const;
+
+	//! Gets the filtered up vector at or before @p when_ns, if there is a recent and valid one.
+	std::optional<xrt_vec3>
+	getUpVector(timepoint_ns when_ns) const;
 };
 
 struct DeviceSolveState
@@ -519,6 +587,9 @@ public: // Fields
 	//! The active Ceres problem.
 	struct SensorFusionProblem *problem{nullptr};
 
+	//! World up in the device's frame, for the camera threads' upright checks.
+	DeviceGravityHistory gravity;
+
 #ifdef XRT_FEATURE_RERUN
 	/*!
 	 * Rerun logging, null unless enabled.
@@ -660,6 +731,14 @@ public: // Methods
 	 */
 	void
 	pushImuSample(const xrt_imu_sample &sample);
+
+	/*!
+	 * World up in the device's LED model frame at @p when_ns, in OpenCV conventions.
+	 *
+	 * From the fused orientation once the fusion can be trusted, otherwise from filtering the accelerometer.
+	 */
+	std::optional<xrt_vec3>
+	getUpVector(timepoint_ns when_ns) const;
 
 	//! Provides the latest predicted device pose for the requested timestamp.
 	void
