@@ -70,6 +70,7 @@ typedef __eglMustCastToProperFunctionPointerType (*PFNEGLGETPROCADDRESSPROC)(con
 #include "openxr/XR_MNDX_composition_layer_alpha_blend_system_ui.h"
 #include "openxr/XR_MNDX_oculus_remote.h"
 #include "openxr/XR_MNDX_hydra.h"
+#include "openxr/XR_MNDX_pimax_p3c_interaction.h"
 #include "openxr/XR_MNDX_psvr2_interaction.h"
 #include "openxr/XR_MNDX_system_buttons.h"
 #include "openxr/XR_MNDX_xdev_space.h"

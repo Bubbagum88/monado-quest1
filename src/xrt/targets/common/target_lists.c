@@ -144,6 +144,10 @@ xrt_builder_create_func_t target_builder_list[] = {
     t_builder_simula_create,
 #endif // T_BUILDER_SIMULAVR
 
+#ifdef T_BUILDER_PIMAX_P3C // Before the Lighthouse builders, which would claim its receiver.
+    t_builder_pimax_p3c_create,
+#endif // T_BUILDER_PIMAX_P3C
+
 #ifdef T_BUILDER_STEAMVR
     t_builder_steamvr_create,
 #endif // T_BUILDER_STEAMVR

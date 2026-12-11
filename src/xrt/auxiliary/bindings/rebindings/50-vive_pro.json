@@ -8,6 +8,20 @@
 			"/user/head/input/system/click": "/user/head/input/menu/click"
 		}
 	},
+	"vive_pro_to_pimax_p3c_mndx": {
+		"source_profile": "/interaction_profiles/htc/vive_pro",
+		"target_profile": "/interaction_profiles/mndx/pimax_p3c_mndx",
+		"bindings": {
+			"/user/head/input/mute_mic": false,
+			"/user/head/input/mute_mic/click": false,
+			"/user/head/input/system": true,
+			"/user/head/input/system/click": true,
+			"/user/head/input/volume_down": true,
+			"/user/head/input/volume_down/click": true,
+			"/user/head/input/volume_up": true,
+			"/user/head/input/volume_up/click": true
+		}
+	},
 	"vive_pro_to_psvr2_mndx": {
 		"source_profile": "/interaction_profiles/htc/vive_pro",
 		"target_profile": "/interaction_profiles/mndx/psvr2_mndx",

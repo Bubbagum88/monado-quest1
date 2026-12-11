@@ -638,6 +638,21 @@ if(XRT_BUILD_DRIVER_STEAMVR_LIGHTHOUSE OR XRT_BUILD_DRIVER_SURVIVE)
 		)
 endif()
 
+if(XRT_BUILD_DRIVER_PIMAX_P3C)
+	add_library(
+		drv_pimax_p3c STATIC
+		pimax_p3c/pimax_p3c_distortion.c
+		pimax_p3c/pimax_p3c_distortion.h
+		pimax_p3c/pimax_p3c_hid.c
+		pimax_p3c/pimax_p3c_hid.h
+		pimax_p3c/pimax_p3c_hmd.c
+		pimax_p3c/pimax_p3c_interface.h
+		pimax_p3c/pimax_p3c_protocol.h
+		)
+	target_link_libraries(drv_pimax_p3c PRIVATE xrt-interfaces aux_math aux_os aux_util)
+	list(APPEND ENABLED_HEADSET_DRIVERS pimax_p3c)
+endif()
+
 if(XRT_BUILD_DRIVER_STEAMVR_LIGHTHOUSE)
 	add_library(
 		drv_steamvr_lh STATIC
