@@ -16,7 +16,7 @@
 
 #include "util/u_var.h"
 
-#include "tracking/t_constellation.h"
+#include "constellation/t_constellation_tracker.h"
 
 #include "pose_optimize.hpp"
 #include "math.hpp"
@@ -180,7 +180,7 @@ private: // Fields
 	u_logging_level log_level;
 	std::map<t_constellation_device_id_t, DeviceSamples> device_samples;
 	//! The noise model and bias behaviour of each device's IMU, kept apart since the samples get cleared.
-	std::map<t_constellation_device_id_t, xrt_imu_noise_calibration> sensor_calibrations;
+	std::map<t_constellation_device_id_t, t_constellation_tracker_device_fusion_params> fusion_configurations;
 	std::vector<CameraDescription> cameras;
 	mutable os::Mutex lock;
 	bool collecting_data{false};
@@ -203,7 +203,8 @@ public: // Methods
 
 	//! Adds a device, with the noise model and bias behaviour of its IMU.
 	void
-	addDevice(t_constellation_device_id_t device_id, const xrt_imu_noise_calibration &sensor_calibration);
+	addDevice(t_constellation_device_id_t device_id,
+	          const t_constellation_tracker_device_fusion_params &fusion_params);
 
 	//! Removes a device previously added with @ref addDevice.
 	void
@@ -272,7 +273,7 @@ private: // Methods
 	                          const std::vector<CameraDescription> &cameras,
 	                          std::vector<DeviceCameraSample> camera_samples,
 	                          const std::vector<xrt_imu_sample> &imu_samples,
-	                          const xrt_imu_noise_calibration &sensor_calibration,
+	                          const t_constellation_tracker_device_fusion_params &fusion_params,
 	                          time_duration_ns camera_time_offset_ns,
 	                          CalibrationResult &out_result);
 };

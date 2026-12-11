@@ -70,6 +70,24 @@ struct t_constellation_tracker_camera_mosaic
 	size_t num_cameras;
 };
 
+struct t_constellation_tracker_device_fusion_params
+{
+	/*!
+	 * The calibration details for the pushed IMU samples.
+	 */
+	struct xrt_imu_noise_calibration imu_calibration;
+
+	/*!
+	 * How strongly to anchor the IMU->Model orientation to identity.
+	 *
+	 * This is counted in radians from identity, with 1.0 meaning an SO(3) error of
+	 * 1 radian corresponds to a residual of 1.0.
+	 *
+	 * A value of 0 means no anchor.
+	 */
+	float imu_orientation_anchor_rad;
+};
+
 /*!
  * @public @memberof t_constellation_tracker
  *
@@ -86,9 +104,9 @@ struct t_constellation_tracker_device_params
 	 */
 	struct xrt_imu_sink *imu_sink;
 	/*!
-	 * The calibration details for the pushed IMU samples.
+	 * The parameters to pass to the sensor fusion.
 	 */
-	struct xrt_imu_noise_calibration imu_calibration;
+	struct t_constellation_tracker_device_fusion_params fusion_params;
 };
 
 enum t_constellation_tracker_flags
