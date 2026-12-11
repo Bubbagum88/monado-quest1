@@ -46,6 +46,18 @@ if(XRT_BUILD_DRIVER_CONTACTGLOVE)
 	list(APPEND ENABLED_DRIVERS contactglove)
 endif()
 
+if(XRT_BUILD_DRIVER_CV1TOUCH)
+	add_library(
+		drv_cv1touch STATIC cv1touch/cv1touch_device.c cv1touch/cv1touch_interface.h
+				    cv1touch/cv1touch_shm.h
+		)
+	target_link_libraries(drv_cv1touch PRIVATE xrt-interfaces aux_util aux_math aux_os)
+	if(RT_LIBRARY)
+		target_link_libraries(drv_cv1touch PRIVATE ${RT_LIBRARY})
+	endif()
+	list(APPEND ENABLED_DRIVERS cv1touch)
+endif()
+
 if(XRT_BUILD_DRIVER_DAYDREAM)
 	add_library(
 		drv_daydream STATIC daydream/daydream_device.c daydream/daydream_device.h

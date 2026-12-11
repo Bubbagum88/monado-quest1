@@ -68,6 +68,9 @@ endif()
 if(XRT_MODULE_CONSTELLATION_TRACKING)
 	list(APPEND tests tests_constellation_quaternion_manifold)
 endif()
+if(XRT_BUILD_DRIVER_CV1TOUCH)
+	list(APPEND tests tests_drv_cv1touch)
+endif()
 
 foreach(testname ${tests})
 	add_executable(${testname} ${testname}.cpp)
@@ -124,6 +127,21 @@ if(XRT_MODULE_CONSTELLATION_TRACKING)
 			aux_tracking
 			Eigen3::Eigen
 		)
+endif()
+
+if(XRT_BUILD_DRIVER_CV1TOUCH)
+	target_link_libraries(
+		tests_drv_cv1touch
+		PRIVATE
+			xrt-interfaces
+			drv_includes
+			drv_cv1touch
+			aux_os
+			target_helpers
+		)
+	if(RT_LIBRARY)
+		target_link_libraries(tests_drv_cv1touch PRIVATE ${RT_LIBRARY})
+	endif()
 endif()
 
 if(XRT_HAVE_D3D11)
