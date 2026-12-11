@@ -39,7 +39,7 @@ enum correspondence_search_flags
 	CS_FLAG_MATCH_ALL_BLOBS = 0x8,
 	//! If the input obj_cam_pose contains a valid prior
 	CS_FLAG_HAVE_POSE_PRIOR = 0x10,
-	//! Use the provided gravity vector to check pose verticality. Depends on CS_FLAG_HAVE_POSE_PRIOR.
+	//! Use the provided up vectors to check pose verticality.
 	CS_FLAG_MATCH_GRAVITY = 0x20,
 };
 
@@ -86,9 +86,9 @@ struct cs_model_info
 	const struct xrt_vec3 *rot_error_thresh;
 
 	/* Used when CS_FLAG_MATCH_GRAVITY is set */
-	struct xrt_vec3 gravity_vector;
-	struct xrt_quat gravity_swing;
-	float gravity_tolerance_rad;
+	struct xrt_vec3 device_up;   /* World up, in the device's frame */
+	struct xrt_vec3 cam_up;      /* World up, in the camera's frame */
+	float gravity_cos_tolerance; /* cos(max angle between expected and pose-derived up) */
 };
 
 struct correspondence_search
@@ -122,6 +122,11 @@ correspondence_search_set_blobs(struct correspondence_search *cs, struct t_blob 
 /*!
  * Does a brute-force search for a device's pose.
  *
+ * With CS_FLAG_MATCH_GRAVITY, `device_up` (world up in the device frame, from
+ * the IMU) and `cam_up` (world up in the camera frame) must be unit vectors in
+ * the same convention as the LED model and pose. Poses that map `device_up`
+ * more than `gravity_tolerance_rad` away from `cam_up` are rejected.
+ *
  * @note The `pose` and `score` parameters are only written on success.
  */
 bool
@@ -131,7 +136,8 @@ correspondence_search_find_one_pose(struct correspondence_search *cs,
                                     struct xrt_pose *inout_pose,
                                     const struct xrt_vec3 *pos_error_thresh,
                                     const struct xrt_vec3 *rot_error_thresh,
-                                    const struct xrt_vec3 *gravity_vector,
+                                    const struct xrt_vec3 *device_up,
+                                    const struct xrt_vec3 *cam_up,
                                     float gravity_tolerance_rad,
                                     struct pose_metrics *out_score);
 

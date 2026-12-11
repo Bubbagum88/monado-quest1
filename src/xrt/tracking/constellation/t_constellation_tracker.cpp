@@ -667,7 +667,11 @@ Camera::tryDeviceBlobRecovery(Device *device,
 	 */
 	constexpr bool kAlwaysTrustRansac = true;
 
-	if ((kAlwaysTrustRansac && score.matched_blobs > 4) || POSE_HAS_FLAGS(&score, POSE_MATCH_GOOD)) {
+	// Wrong blob labels keep confirming themselves, so make sure the pose at least agrees with the IMU's gravity.
+	const bool gravity_agrees = device->gravityAgrees(sample, Tcv_cam_device, DEG_TO_RAD(15));
+
+	if (((kAlwaysTrustRansac && score.matched_blobs > 4) || POSE_HAS_FLAGS(&score, POSE_MATCH_GOOD)) &&
+	    gravity_agrees) {
 		CT_DEBUG(tracker, "Camera %p RANSAC-PnP recovered pose was good enough for device %d from %u blobs",
 		         (void *)this, device->id, sample.blob_count);
 
@@ -884,23 +888,18 @@ Camera::processSampleSlow(CameraSample &sample)
 				search_flags = (correspondence_search_flags)(search_flags | CS_FLAG_HAVE_POSE_PRIOR);
 			}
 
-			// Arbitrary threshold to prevent trusting a gravity vector if the device itself isn't confident
-			// in it's own gravity.
-			const float gravity_error_threshold_rad = DEG_TO_RAD(25.f);
+			// World up in the device's frame (from the fusion) and the camera's frame (from its pose), both
+			// in OpenCV conventions. The search checks that the pose maps one onto the other.
+			xrt_vec3 cv_device_up_in_device = XRT_VEC3_UNIT_Y;
+			xrt_vec3 cv_cam_up_in_cam = XRT_VEC3_UNIT_Y;
+			if (Txr_world_cam.has_value()) {
+				if (auto device_up = device->sensor_fusion->getUpVector(sample.timestamp_ns)) {
+					xrt_vec3 cam_up_vec_xr;
+					get_pose_gravity_vector(Txr_world_cam.value(), cam_up_vec_xr);
 
-			xrt_vec3 cv_camera_gravity_vector = {0.0, 1.0, 0.0};
-			if ((search_flags & CS_FLAG_HAVE_POSE_PRIOR) != 0 &&
-			    device->gravity_error_rad < gravity_error_threshold_rad) {
-				// If we have a pose for the camera and we have a prior pose
-				// (required by correspondence for search gravity matching)
-				if (Txr_world_cam.has_value()) {
-					xrt_pose Tcv_world_cam;
-					math_pose_convert_from_opencv(&Txr_world_cam.value(), &Tcv_world_cam);
+					cv_device_up_in_device = device_up.value();
+					math_vec3_convert_from_opencv(&cam_up_vec_xr, &cv_cam_up_in_cam);
 
-					// Acquire the camera's gravity vector under the processing lock
-					get_pose_gravity_vector(Tcv_world_cam, cv_camera_gravity_vector);
-
-					// Add in to check gravity
 					search_flags =
 					    (correspondence_search_flags)(search_flags | CS_FLAG_MATCH_GRAVITY);
 				}
@@ -914,8 +913,9 @@ Camera::processSampleSlow(CameraSample &sample)
 			    &Tcv_cam_device,                                   //
 			    &device->prior_pos_error,                          //
 			    &device->prior_rot_error,                          //
-			    &cv_camera_gravity_vector,                         //
-			    device->gravity_error_rad,                         //
+			    &cv_device_up_in_device,                           //
+			    &cv_cam_up_in_cam,                                 //
+			    DEG_TO_RAD(25),                                    //
 			    &score);                                           //
 			if (found_pose) {
 				const auto solve_type = shallow ? CONSTELLATION_SOLVE_TYPE_SHALLOW_CORRESPONDENCE_SEARCH
@@ -1483,9 +1483,32 @@ Device::~Device()
 void
 Device::pushImu(const xrt_imu_sample &sample)
 {
+	// Push data to the downstream consumers
 	this->tracker->rig_calibration->pushImuSample(this->id, sample);
-
 	this->sensor_fusion->pushImuSample(sample);
+}
+
+bool
+Device::gravityAgrees(CameraSample &sample, const xrt_pose &Tcv_cam_device, float tolerance_rad) const
+{
+	if (!sample.Txr_world_cam.has_value()) {
+		return true;
+	}
+
+	std::optional<xrt_vec3> up_in_device = this->sensor_fusion->getUpVector(sample.timestamp_ns);
+	if (!up_in_device.has_value()) {
+		return true;
+	}
+
+	xrt_vec3 up_in_cam;
+	get_pose_gravity_vector(sample.Txr_world_cam.value(), up_in_cam);
+	math_vec3_convert_from_opencv(&up_in_cam, &up_in_cam);
+
+	// The pose should rotate the device's up onto the camera's up
+	xrt_vec3 pose_up_in_cam;
+	math_quat_rotate_vec3(&Tcv_cam_device.orientation, &up_in_device.value(), &pose_up_in_cam);
+
+	return m_vec3_dot(pose_up_in_cam, up_in_cam) >= cosf(tolerance_rad);
 }
 
 /*

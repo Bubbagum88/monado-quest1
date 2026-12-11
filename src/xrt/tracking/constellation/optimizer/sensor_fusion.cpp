@@ -2433,6 +2433,119 @@ Device::resetLocked()
 
 /*
  *
+ * DeviceGravityHistory
+ *
+ */
+
+void
+DeviceGravityHistory::handle(const xrt_imu_sample &cv_sample)
+{
+	std::lock_guard<os::Mutex> lock{this->lock};
+
+	const ImuBias<double> bias(map_vec3_f64(this->imu_calibration.accel_bias),
+	                           map_vec3_f64(this->imu_calibration.gyro_bias),
+	                           map_vec3_f64(this->imu_calibration.accel_scale));
+	const Vector3d accel = bias.calibrateAccel(map_vec3_f64(cv_sample.accel_m_s2));
+	const Vector3d gyro = bias.calibrateGyro(map_vec3_f64(cv_sample.gyro_rad_secs));
+
+	if (this->first_sample == 0 || cv_sample.timestamp_ns - this->last_sample > 100 * U_TIME_1MS_IN_NS) {
+		this->first_sample = cv_sample.timestamp_ns;
+		this->last_sample = cv_sample.timestamp_ns;
+		this->gravity_vec = accel;
+		return;
+	}
+
+	if (cv_sample.timestamp_ns <= this->last_sample) {
+		return;
+	}
+
+	const double elapsed = time_ns_to_s(cv_sample.timestamp_ns - this->first_sample);
+	const double dt = time_ns_to_s(cv_sample.timestamp_ns - this->last_sample);
+
+	/*
+	 * Carry the vector along with the gyro, then low-pass the raw accelerometer into it. Motion averages out of
+	 * the raw readings, it doesn't once each one has been normalized.
+	 */
+	this->gravity_vec = quat_exp_so3(-gyro * dt) * this->gravity_vec;
+	this->gravity_vec += (accel - this->gravity_vec) * dt / MIN(3.0, MAX(0.02, elapsed));
+
+	const double grav_magnitude = this->gravity_vec.norm();
+
+	const bool valid = (elapsed > 2.0 && std::abs(grav_magnitude - MATH_GRAVITY_M_S2) < 3.0) ||
+	                   (elapsed > 0.2 && std::abs(grav_magnitude - MATH_GRAVITY_M_S2) < 0.7);
+
+	this->last_sample = cv_sample.timestamp_ns;
+
+	this->entries.push_back({
+	    .timestamp_ns = cv_sample.timestamp_ns,
+	    .up_vec = map_quat_f64(this->imu_calibration.Qcv_model_imu) * (this->gravity_vec / grav_magnitude),
+	    .valid = valid,
+	});
+}
+
+void
+DeviceGravityHistory::reset()
+{
+	std::lock_guard<os::Mutex> lock{this->lock};
+
+	this->first_solve_ns = 0;
+	this->latest_solve_ns = 0;
+}
+
+void
+DeviceGravityHistory::setImuCalibration(const DeviceImuCalibration &calibration)
+{
+	std::lock_guard<os::Mutex> lock{this->lock};
+
+	this->imu_calibration = calibration;
+}
+
+void
+DeviceGravityHistory::setSolve(timepoint_ns solve_ns)
+{
+	std::lock_guard<os::Mutex> lock{this->lock};
+
+	if (this->first_solve_ns == 0) {
+		this->first_solve_ns = solve_ns;
+	}
+	this->latest_solve_ns = solve_ns;
+}
+
+bool
+DeviceGravityHistory::trustsFusion(timepoint_ns when_ns) const
+{
+	std::lock_guard<os::Mutex> lock{this->lock};
+
+	return this->first_solve_ns != 0 && this->latest_solve_ns - this->first_solve_ns >= kMinTrustedSolveSpanNs &&
+	       when_ns - this->latest_solve_ns <= kMaxTrustedReckonNs;
+}
+
+std::optional<xrt_vec3>
+DeviceGravityHistory::getUpVector(timepoint_ns when_ns) const
+{
+	std::lock_guard<os::Mutex> lock{this->lock};
+
+	for (size_t age = 0; age < this->entries.size(); age++) {
+		const Entry &entry = *this->entries.get_at_age(age);
+		if (entry.timestamp_ns > when_ns) {
+			continue;
+		}
+
+		if (!entry.valid || when_ns - entry.timestamp_ns > kMaxEntryAgeNs) {
+			return std::nullopt;
+		}
+
+		xrt_vec3 vec;
+		map_vec3(vec) = entry.up_vec.cast<float>();
+		return vec;
+	}
+
+	return std::nullopt;
+}
+
+
+/*
+ *
  * Helper functions
  *
  */
@@ -2696,6 +2809,8 @@ SensorFusion::setDeviceImuCalibration(const DeviceImuCalibration &calibration)
 		this->device.latest_solve->imu_calibration = calibration;
 	}
 
+	this->gravity.setImuCalibration(calibration);
+
 	/*
 	 * Blocks seeded from the old values, and the anchor built out of them, both belong to a calibration that no
 	 * longer applies.
@@ -2914,6 +3029,8 @@ SensorFusion::pushImuSample(const xrt_imu_sample &xr_sample)
 	math_vec3_f64_convert_from_opencv(&cv_sample.accel_m_s2, &cv_sample.accel_m_s2);
 	math_vec3_f64_convert_from_opencv(&cv_sample.gyro_rad_secs, &cv_sample.gyro_rad_secs);
 
+	this->gravity.handle(cv_sample);
+
 	// Relaxed is enough to read the count back: this thread is its only writer.
 	const uint64_t count = this->device.imu_write_count.load(std::memory_order_relaxed);
 
@@ -2950,6 +3067,26 @@ SensorFusion::pushImuSample(const xrt_imu_sample &xr_sample)
 	os_thread_helper_unlock(&this->thread);
 
 	return;
+}
+
+std::optional<xrt_vec3>
+SensorFusion::getUpVector(timepoint_ns when_ns) const
+{
+	// Once converged, the fusion's orientation holds up through swings that throw an accelerometer filter off.
+	if (this->gravity.trustsFusion(when_ns)) {
+		CovarianceRelationHistoryEntry entry{};
+		const auto result = this->device.imu_relation_history.get(when_ns, entry);
+
+		if (result == M_RELATION_HISTORY_RESULT_EXACT || result == M_RELATION_HISTORY_RESULT_INTERPOLATED) {
+			// World up is -Y in the fusion's OpenCV world.
+			xrt_vec3 up;
+			map_vec3(up) =
+			    map_quat(entry.relation.pose.orientation).conjugate() * Eigen::Vector3f(0, -1, 0);
+			return up;
+		}
+	}
+
+	return this->gravity.getUpVector(when_ns);
 }
 
 void
@@ -3036,6 +3173,10 @@ SensorFusion::resetLocked()
 	this->num_late_samples_dropped = 0;
 
 	this->device.resetLocked();
+
+	// The solved biases are gone, and so is any reason to trust the fused orientation.
+	this->gravity.setImuCalibration(this->device.getLatestImuCalibration());
+	this->gravity.reset();
 }
 
 bool
@@ -3412,6 +3553,9 @@ SensorFusion::tickLocked(bool have_new_input)
 		        },
 		    .covariance = keyframe.device.covariance,
 		};
+
+		this->gravity.setImuCalibration(this->device.latest_solve->imu_calibration);
+		this->gravity.setSolve(keyframe.timestamp_ns);
 
 		/*
 		 * Restart dead reckoning from this solve, carried forward to the newest IMU sample. That integrates the
