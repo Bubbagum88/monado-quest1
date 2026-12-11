@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: BSL-1.0
 /*!
  * @file
- * @brief  IMU fusion implementation - for inclusion into the single
- * kalman-incuding translation unit.
+ * @brief  IMU fusion implementation
  * @author Rylie Pavlik <rylie.pavlik@collabora.com>
+ * @author Beyley Cardellio <ep1cm1n10n123@gmail.com>
  * @ingroup aux_tracking
  */
 // IWYU pragma: no_include "src/Core/MatrixBase.h"
@@ -13,13 +13,21 @@
 #include "tracking/t_imu_fusion.hpp"
 
 #include "math/m_eigen_interop.hpp"
+
 #include "util/u_misc.h"
 
 #include <memory>
 #include <cassert>
 
+
 using xrt::auxiliary::tracking::SimpleIMUFusion;
 using namespace xrt::auxiliary::math;
+
+/*
+ *
+ * Types
+ *
+ */
 
 struct imu_fusion
 {
@@ -34,8 +42,11 @@ public:
 };
 
 /*
- * API functions
+ *
+ * 'Exported' functions
+ *
  */
+
 struct imu_fusion *
 imu_fusion_create()
 {
@@ -151,7 +162,7 @@ imu_fusion_get_prediction_rotation_vec(struct imu_fusion const *fusion,
 			map_vec3(*out_rotation_vec) = fusion->simple_fusion.getRotationVec().cast<float>();
 		} else {
 			Eigen::Quaterniond predicted_quat = fusion->simple_fusion.getPredictedQuat(timestamp_ns);
-			map_vec3(*out_rotation_vec) = flexkalman::util::quat_ln(predicted_quat).cast<float>();
+			map_vec3(*out_rotation_vec) = quat_ln_so3(predicted_quat).cast<float>();
 		}
 		return 0;
 	} catch (...) {
