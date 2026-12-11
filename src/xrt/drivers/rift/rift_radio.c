@@ -127,6 +127,15 @@ rift_touch_controller_set_output(struct xrt_device *xdev,
 		return XRT_ERROR_OUTPUT_UNSUPPORTED;
 	}
 
+	// A stop is zero amplitude: end any vibration instead of starting an empty pulse.
+	if (!(value->vibration.amplitude > 0.0f)) {
+		os_mutex_lock(&controller->input.mutex);
+		controller->input.haptic.end_time_ns = 0;
+		os_mutex_unlock(&controller->input.mutex);
+
+		return XRT_SUCCESS;
+	}
+
 	timepoint_ns now = os_monotonic_get_ns();
 	// Set the minimum time to 5ms to help guarantee we actually get a pulse of haptics
 	timepoint_ns end_time = now + MAX(value->vibration.duration_ns, U_TIME_1MS_IN_NS * 5);
@@ -137,7 +146,7 @@ rift_touch_controller_set_output(struct xrt_device *xdev,
 	os_mutex_lock(&controller->input.mutex);
 	controller->input.haptic.end_time_ns = end_time;
 	controller->input.haptic.high_freq = high_freq;
-	controller->input.haptic.amplitude = CLAMP(value->vibration.amplitude, 0.0f, 1.0f);
+	controller->input.haptic.amplitude = MIN(value->vibration.amplitude, 1.0f);
 	os_mutex_unlock(&controller->input.mutex);
 
 	return XRT_SUCCESS;
@@ -831,13 +840,12 @@ rift_touch_controller_handle_radio_input_report(struct rift_hmd *hmd,
 	struct xrt_vec3 gyro;
 	struct xrt_vec3 accel;
 
-	// For controllers, we apply the rotation matrix first,
-	// and then add the provided factory offsets
+	// Factory calibration: subtract the bias in raw chip axes, then rotate/scale
+	math_vec3_subtract(&c->gyro_offset, &raw_gyro);
 	math_matrix_3x3_transform_vec3((struct xrt_matrix_3x3 *)&c->gyro_calibration, &raw_gyro, &gyro);
-	math_vec3_accum(&c->gyro_offset, &gyro);
 
+	math_vec3_subtract(&c->accel_offset, &raw_accel);
 	math_matrix_3x3_transform_vec3((struct xrt_matrix_3x3 *)&c->accel_calibration, &raw_accel, &accel);
-	math_vec3_accum(&c->accel_offset, &accel);
 
 	controller->input.device_remote_ns +=
 	    (timepoint_ns)(message.touch.timestamp - controller->input.last_device_remote_us) * U_TIME_1US_IN_NS;
@@ -1028,37 +1036,38 @@ rift_radio_handle_read(struct rift_hmd *hmd)
 }
 
 static int
-rift_radio_set_touch_controller_haptics_sync(struct rift_hmd *hmd,
-                                             enum rift_radio_device_type device_type,
-                                             bool high_freq,
-                                             uint8_t amplitude)
+rift_radio_send_touch_controller_haptics_async_locked(
+    struct rift_hmd *hmd, struct rift_touch_controller *controller, bool enabled, bool high_freq, uint8_t amplitude)
 {
-	int result;
-	unsigned char buf[30] = {0};
-
-	// radio is already busy!
+	// Radio is already busy
 	if (hmd->radio_state.current_command != RIFT_RADIO_COMMAND_NONE) {
 		return -EBUSY;
 	}
 
-	if (amplitude != 0) {
+	unsigned char buf[30] = {0};
+
+	if (enabled) {
 		buf[high_freq ? 3 /* 320hz */ : 2 /* 160hz */] = 0xa0;
 
 		buf[6] = amplitude;
 	}
 
-	result = rift_send_radio_data(
-	    hmd, &(struct rift_radio_cmd_report){.a = 0x02, .b = 0x03, .c = (uint8_t)device_type}, buf, sizeof(buf));
-
+	int result = rift_send_radio_data(
+	    hmd, &(struct rift_radio_cmd_report){.a = 0x02, .b = 0x03, .c = (uint8_t)controller->device_type}, buf,
+	    sizeof(buf));
 	if (result < 0) {
+		HMD_ERROR(hmd, "Failed to send haptics command to device %d, reason %d", controller->device_type,
+		          result);
 		return result;
 	}
 
-	result = rift_get_radio_cmd_response(hmd, true, true);
-	if (result < 0) {
-		HMD_ERROR(hmd, "Failed to send haptics command to device %d, reason %d", device_type, result);
-		return result;
-	}
+	hmd->radio_state.current_command = RIFT_RADIO_COMMAND_SEND_HAPTICS;
+	hmd->radio_state.command_data.send_haptics = (struct rift_radio_command_data_send_haptics){
+	    .controller = controller,
+	    .enabled = enabled,
+	    .high_freq = high_freq,
+	    .amplitude = amplitude,
+	};
 
 	return 0;
 }
@@ -1066,7 +1075,6 @@ rift_radio_set_touch_controller_haptics_sync(struct rift_hmd *hmd,
 static int
 rift_radio_update_touch_haptics(struct rift_hmd *hmd, enum rift_radio_device_type device_type, timepoint_ns now)
 {
-	int result = 0;
 	size_t touch_index = rift_radio_device_type_to_touch_index(device_type);
 
 	struct rift_touch_controller *controller = hmd->radio_state.touch_controllers[touch_index];
@@ -1075,38 +1083,22 @@ rift_radio_update_touch_haptics(struct rift_hmd *hmd, enum rift_radio_device_typ
 		return 0;
 	}
 
-	// Haptic duration has elapsed, turn it off
-	if (now > controller->input.haptic.end_time_ns) {
-		if (controller->input.haptic.set_enabled) {
-			result = rift_radio_set_touch_controller_haptics_sync(hmd, device_type, false, 0);
-			if (result == 0) {
-				controller->input.haptic.set_enabled = false;
-				controller->input.haptic.set_amplitude = -1.0f;
-			}
+	os_mutex_lock(&controller->input.mutex);
+	const bool active = now <= controller->input.haptic.end_time_ns;
+	const bool high_freq = controller->input.haptic.high_freq;
+	const uint8_t amplitude = active ? (uint8_t)CLAMP(controller->input.haptic.amplitude * 255.0f, 0, 255) : 0;
+	os_mutex_unlock(&controller->input.mutex);
 
-			return result;
-		}
+	const bool enabled = amplitude != 0;
 
-		// no haptic needed
+	// Skip requests that wouldn't change what the controller is doing.
+	if (enabled == controller->input.haptic.set_enabled &&
+	    (!enabled || (amplitude == controller->input.haptic.set_amplitude &&
+	                  high_freq == controller->input.haptic.set_high_freq))) {
 		return 0;
 	}
 
-	if (controller->input.haptic.amplitude != controller->input.haptic.set_amplitude ||
-	    controller->input.haptic.high_freq != controller->input.haptic.set_high_freq) {
-		result = rift_radio_set_touch_controller_haptics_sync(
-		    hmd, device_type, controller->input.haptic.high_freq,
-		    CLAMP(controller->input.haptic.amplitude * 255.0f, 0, 255));
-
-		if (result == 0) {
-			controller->input.haptic.set_enabled = true;
-			controller->input.haptic.set_amplitude = controller->input.haptic.amplitude;
-			controller->input.haptic.set_high_freq = controller->input.haptic.high_freq;
-		}
-
-		return result;
-	}
-
-	return 0;
+	return rift_radio_send_touch_controller_haptics_async_locked(hmd, controller, enabled, high_freq, amplitude);
 }
 
 int
@@ -1159,6 +1151,8 @@ rift_radio_handle_command(struct rift_hmd *hmd)
 		case RIFT_RADIO_COMMAND_READ_SERIAL:
 			break; // @note this can be erroneous since the headset likes to send remote packets even when
 			       //       there's no remote sometimes
+		case RIFT_RADIO_COMMAND_SEND_HAPTICS:
+			break; // Retried every tick until it lands, so don't warn each time.
 		default:
 			HMD_WARN(hmd, "Timed out waiting for radio command response %d, cancelling request",
 			         hmd->radio_state.current_command);
@@ -1199,6 +1193,16 @@ rift_radio_handle_command(struct rift_hmd *hmd)
 		HMD_INFO(hmd, "Read radio serial: %s", serial_ptr);
 		memcpy(data->serial, (char *)serial_ptr, SERIAL_NUMBER_LENGTH);
 		data->serial[SERIAL_NUMBER_LENGTH] = 0;
+
+		break;
+	}
+	case RIFT_RADIO_COMMAND_SEND_HAPTICS: {
+		struct rift_radio_command_data_send_haptics *data = &hmd->radio_state.command_data.send_haptics;
+
+		// Only recorded once it has landed, so a timed out command gets sent again.
+		data->controller->input.haptic.set_enabled = data->enabled;
+		data->controller->input.haptic.set_high_freq = data->high_freq;
+		data->controller->input.haptic.set_amplitude = data->amplitude;
 
 		break;
 	}
