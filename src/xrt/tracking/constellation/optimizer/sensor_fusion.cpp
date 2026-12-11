@@ -146,6 +146,19 @@ constexpr double kMaxSeedPositionPropagationSeconds = 0.5;
 //! The maximum gap between keyframes in seconds
 constexpr double kMaxTimeBetweenKeyframesSeconds = 5.0;
 
+//! The fewest points an observation needs before we trust its pose enough to check a solve against it.
+constexpr uint32_t kMinDisagreementPoints = 6;
+
+//! The furthest a solve can be from the observed pose before it counts as disagreeing.
+constexpr double kMaxDisagreementMeters = 0.10;
+constexpr double kMaxDisagreementRadians = DEG_TO_RAD(15);
+
+//! A disagreeing solve adds 1 to the score, an agreeing one takes this away.
+constexpr float kAgreementScoreDecay = 0.5f;
+
+//! The disagreement score at which the fusion is considered stuck, and gets reset.
+constexpr float kMaxDisagreementScore = 5.0f;
+
 constexpr bool kOptimizeWorldGravity = false;
 
 /*!
@@ -3171,12 +3184,40 @@ SensorFusion::resetLocked()
 	this->num_keyframes = 0;
 
 	this->num_late_samples_dropped = 0;
+	this->disagreement_score = 0.0f;
 
 	this->device.resetLocked();
 
 	// The solved biases are gone, and so is any reason to trust the fused orientation.
 	this->gravity.setImuCalibration(this->device.getLatestImuCalibration());
 	this->gravity.reset();
+}
+
+bool
+SensorFusion::updateDisagreementLocked()
+{
+	const DeviceObservation *observation = bestObservationLocked(this->keyframeLocked(0));
+	const bool solved = (this->snapshot.device.keyframe_mask & 1u) != 0;
+
+	if (!solved || observation == nullptr || observation->num_points < kMinDisagreementPoints) {
+		return false;
+	}
+
+	const xrt_pose observed = observedDevicePoseLocked(observation).value();
+	const SolvedDeviceKeyframe &solve = this->snapshot.keyframes[0].device;
+
+	const double position_error =
+	    (map_vec3(observed.position).cast<double>() - map_vec3_f64(solve.Tcv_world_device)).norm();
+	const double rotation_error =
+	    map_quat(observed.orientation).cast<double>().angularDistance(map_quat_f64(solve.Qcv_world_device));
+
+	if (position_error > kMaxDisagreementMeters || rotation_error > kMaxDisagreementRadians) {
+		this->disagreement_score += 1.0f;
+	} else {
+		this->disagreement_score = std::max(0.0f, this->disagreement_score - kAgreementScoreDecay);
+	}
+
+	return this->disagreement_score >= kMaxDisagreementScore;
 }
 
 bool
@@ -3460,6 +3501,13 @@ SensorFusion::tickLocked(bool have_new_input)
 	}
 
 	if (!this->problem->fillSnapshotLocked(this)) {
+		this->resetLocked();
+		return;
+	}
+
+	// A stuck fusion can't solve its way back out, so start over from fresh observations.
+	if (this->updateDisagreementLocked()) {
+		SF_WARN(this, "Fusion for %d keeps disagreeing with its observations, resetting.", this->device.id);
 		this->resetLocked();
 		return;
 	}

@@ -584,6 +584,9 @@ public: // Fields
 	//! How many camera samples have been dropped for turning up after their keyframe was already sealed.
 	uint64_t num_late_samples_dropped{0};
 
+	//! Grows as solves disagree with their observations, see @ref updateDisagreementLocked.
+	float disagreement_score{0.0f};
+
 	//! The active Ceres problem.
 	struct SensorFusionProblem *problem{nullptr};
 
@@ -649,6 +652,14 @@ private: // Methods
 	 */
 	bool
 	preintegrateDeviceLocked(bool &work_remaining);
+
+	/*!
+	 * Scores the newest solve against what the cameras observed.
+	 *
+	 * @return `true` when solves have disagreed for long enough that the fusion is stuck and should be reset.
+	 */
+	bool
+	updateDisagreementLocked();
 
 	//! Triggers the sensor fusion to reset it's state
 	void
