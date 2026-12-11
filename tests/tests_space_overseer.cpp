@@ -81,7 +81,7 @@ init_device(xrt_device &xdev, xrt_tracking_origin *xto)
 xrt_space_relation
 locate_device_in_root(xrt_space_overseer *xso, xrt_device *xdev)
 {
-	xrt_pose identity = make_pose(0.0f, 0.0f, 0.0f);
+	const xrt_pose identity = make_pose(0.0f, 0.0f, 0.0f);
 	xrt_space_relation rel = {};
 	xrt_result_t xret = xrt_space_overseer_locate_device(xso, xso->semantic.root, &identity, 0, xdev, &rel);
 	CHECK(xret == XRT_SUCCESS);
@@ -91,7 +91,7 @@ locate_device_in_root(xrt_space_overseer *xso, xrt_device *xdev)
 xrt_space_relation
 locate_space_in_root(xrt_space_overseer *xso, xrt_space *space)
 {
-	xrt_pose identity = make_pose(0.0f, 0.0f, 0.0f);
+	const xrt_pose identity = make_pose(0.0f, 0.0f, 0.0f);
 	xrt_space_relation rel = {};
 	xrt_result_t xret =
 	    xrt_space_overseer_locate_space(xso, xso->semantic.root, &identity, 0, space, &identity, &rel);
@@ -110,7 +110,7 @@ rel_position_valid(const xrt_space_relation &rel)
 
 TEST_CASE("add_tracking_origin")
 {
-	Fixture f;
+	const Fixture f;
 	xrt_tracking_origin xto;
 	init_origin(xto, XRT_TRACKING_TYPE_OTHER, make_pose(1.0f, 2.0f, 3.0f));
 
@@ -132,7 +132,7 @@ TEST_CASE("add_tracking_origin")
 
 	SECTION("adding again is a no-op that keeps the offset")
 	{
-		xrt_pose changed = make_pose(4.0f, 5.0f, 6.0f);
+		const xrt_pose changed = make_pose(4.0f, 5.0f, 6.0f);
 		REQUIRE(xrt_space_overseer_add_tracking_origin(f.xso, &xto) == XRT_SUCCESS);
 		REQUIRE(xrt_space_overseer_set_tracking_origin_offset(f.xso, &xto, &changed) == XRT_SUCCESS);
 		REQUIRE(xrt_space_overseer_add_tracking_origin(f.xso, &xto) == XRT_SUCCESS);
@@ -184,7 +184,7 @@ TEST_CASE("add_tracking_origin")
 
 TEST_CASE("devices_use_added_tracking_origin")
 {
-	Fixture f;
+	const Fixture f;
 	xrt_tracking_origin xto;
 	init_origin(xto, XRT_TRACKING_TYPE_OTHER, make_pose(1.0f, 0.0f, 0.0f));
 
@@ -193,15 +193,15 @@ TEST_CASE("devices_use_added_tracking_origin")
 	init_device(a, &xto);
 	init_device(b, &xto);
 
-	xrt_pose changed = make_pose(0.0f, 2.0f, 0.0f);
+	const xrt_pose changed = make_pose(0.0f, 2.0f, 0.0f);
 
 	REQUIRE(xrt_space_overseer_add_tracking_origin(f.xso, &xto) == XRT_SUCCESS);
 	REQUIRE(xrt_space_overseer_add_device(f.xso, &a) == XRT_SUCCESS);
 	REQUIRE(xrt_space_overseer_set_tracking_origin_offset(f.xso, &xto, &changed) == XRT_SUCCESS);
 	REQUIRE(xrt_space_overseer_add_device(f.xso, &b) == XRT_SUCCESS);
 
-	xrt_space_relation rel_a = locate_device_in_root(f.xso, &a);
-	xrt_space_relation rel_b = locate_device_in_root(f.xso, &b);
+	const xrt_space_relation rel_a = locate_device_in_root(f.xso, &a);
+	const xrt_space_relation rel_b = locate_device_in_root(f.xso, &b);
 	CHECK(rel_position_valid(rel_a));
 	CHECK(rel_position_valid(rel_b));
 	CHECK(rel_a.pose.position.y == 2.0f);
@@ -214,7 +214,7 @@ TEST_CASE("devices_use_added_tracking_origin")
 
 TEST_CASE("add_device_requires_tracking_origin")
 {
-	Fixture f;
+	const Fixture f;
 	xrt_tracking_origin xto;
 	init_origin(xto, XRT_TRACKING_TYPE_OTHER, make_pose(1.0f, 0.0f, 0.0f));
 
@@ -238,13 +238,13 @@ TEST_CASE("add_device_requires_tracking_origin")
 	// Not added implicitly by the failed add.
 	CHECK(xrt_space_overseer_get_tracking_origin_offset(f.xso, &xto, &offset) != XRT_SUCCESS);
 
-	xrt_space_relation rel = locate_device_in_root(f.xso, &xdev);
+	const xrt_space_relation rel = locate_device_in_root(f.xso, &xdev);
 	CHECK_FALSE(rel_position_valid(rel));
 }
 
 TEST_CASE("remove_tracking_origin")
 {
-	Fixture f;
+	const Fixture f;
 	xrt_tracking_origin xto;
 	init_origin(xto, XRT_TRACKING_TYPE_OTHER, make_pose(1.0f, 0.0f, 0.0f));
 
@@ -264,7 +264,7 @@ TEST_CASE("remove_tracking_origin")
 
 	SECTION("offset is gone after removal and re-adding starts over")
 	{
-		xrt_pose changed = make_pose(0.0f, 2.0f, 0.0f);
+		const xrt_pose changed = make_pose(0.0f, 2.0f, 0.0f);
 		REQUIRE(xrt_space_overseer_add_tracking_origin(f.xso, &xto) == XRT_SUCCESS);
 		REQUIRE(xrt_space_overseer_set_tracking_origin_offset(f.xso, &xto, &changed) == XRT_SUCCESS);
 		REQUIRE(xrt_space_overseer_remove_tracking_origin(f.xso, &xto) == XRT_SUCCESS);
@@ -315,7 +315,7 @@ TEST_CASE("remove_tracking_origin")
 		init_device(old_dev, &xto);
 		init_device(new_dev, &xto);
 
-		xrt_pose changed = make_pose(0.0f, 2.0f, 0.0f);
+		const xrt_pose changed = make_pose(0.0f, 2.0f, 0.0f);
 		REQUIRE(xrt_space_overseer_add_tracking_origin(f.xso, &xto) == XRT_SUCCESS);
 		REQUIRE(xrt_space_overseer_add_device(f.xso, &old_dev) == XRT_SUCCESS);
 		REQUIRE(xrt_space_overseer_set_tracking_origin_offset(f.xso, &xto, &changed) == XRT_SUCCESS);
@@ -336,7 +336,7 @@ TEST_CASE("remove_tracking_origin")
 		CHECK_FALSE(rel_position_valid(locate_device_in_root(f.xso, &old_dev)));
 		CHECK_FALSE(rel_position_valid(locate_space_in_root(f.xso, old_pose_space)));
 
-		xrt_space_relation rel_new = locate_device_in_root(f.xso, &new_dev);
+		const xrt_space_relation rel_new = locate_device_in_root(f.xso, &new_dev);
 		CHECK(rel_position_valid(rel_new));
 		CHECK(rel_new.pose.position.x == 1.0f);
 

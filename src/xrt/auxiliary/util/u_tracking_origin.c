@@ -88,7 +88,7 @@ u_tracking_origin_check_xdevs(struct xrt_device *const *xdevs, size_t xdev_count
 	u_pp(dg, "Tracking origins without an ID (device -> tracking origin):");
 
 	for (size_t i = 0; i < xdev_count; i++) {
-		struct xrt_device *xdev = xdevs[i];
+		const struct xrt_device *xdev = xdevs[i];
 		if (!is_missing_id(xdev)) {
 			continue;
 		}

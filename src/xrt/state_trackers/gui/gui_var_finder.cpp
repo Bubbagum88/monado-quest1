@@ -118,7 +118,7 @@ G_CATCH_GUARDS
 extern "C" void
 gui_var_finder_destroy(struct gui_var_finder **f_ptr)
 try {
-	struct gui_var_finder *f = *f_ptr;
+	const struct gui_var_finder *f = *f_ptr;
 	if (f == nullptr) {
 		return;
 	}

@@ -68,7 +68,7 @@ struct ProducerNode
 void
 push(t_timing_event_sink *sink)
 {
-	t_timing_event event = {};
+	const t_timing_event event = {};
 	t_timing_event_sink_push_timing_event(sink, &event);
 }
 

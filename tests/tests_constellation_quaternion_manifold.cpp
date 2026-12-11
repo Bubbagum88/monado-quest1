@@ -317,9 +317,9 @@ TEST_CASE("QuaternionManifoldFunctor Minus")
 
 TEST_CASE("QuaternionManifoldFunctor through Ceres")
 {
-	QuaternionManifold quaternion_manifold;
-	PoseManifold pose_manifold;
-	PoseWithVelocityManifold pose_velocity_manifold;
+	const QuaternionManifold quaternion_manifold;
+	const PoseManifold pose_manifold;
+	const PoseWithVelocityManifold pose_velocity_manifold;
 
 	REQUIRE(quaternion_manifold.AmbientSize() == 4);
 	REQUIRE(quaternion_manifold.TangentSize() == 3);
@@ -491,7 +491,7 @@ TEST_CASE("TwoDofPoseManifoldFunctor Minus")
 
 TEST_CASE("TwoDofPoseManifoldFunctor through Ceres")
 {
-	TwoDofPoseManifold manifold;
+	const TwoDofPoseManifold manifold;
 
 	REQUIRE(manifold.AmbientSize() == kPoseStateSize);
 	REQUIRE(manifold.TangentSize() == 2);
