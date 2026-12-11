@@ -12,6 +12,7 @@
 #include "xrt/xrt_config_build.h"
 
 #include "os/os_threading.h"
+#include "util/u_pinned.hpp"
 
 #include "tracking/t_constellation.h"
 
@@ -239,7 +240,7 @@ struct DeviceSolveState
 	PoseCovarianceMatrix covariance = PoseCovarianceMatrix::Zero();
 };
 
-struct Device
+struct Device : public xrt::auxiliary::util::Pinned
 {
 public: // Fields
 	const t_constellation_device_id_t id;
@@ -302,10 +303,6 @@ public: // Methods
 	       const t_constellation_tracker_led_model *led_model,
 	       const xrt_imu_noise_calibration &sensor_calibration);
 	~Device();
-
-	Device(const Device &) = delete;
-	Device &
-	operator=(const Device &) = delete;
 
 	const DeviceImuCalibration &
 	getLatestImuCalibration() const;

@@ -42,14 +42,6 @@ struct u_extension_list_builder
 	u_extension_list_builder() = default;
 	u_extension_list_builder(size_t capacity) : builder(capacity) {}
 
-	u_extension_list_builder(u_extension_list_builder &&) = delete;
-	u_extension_list_builder(u_extension_list_builder const &) = delete;
-
-	u_extension_list_builder &
-	operator=(u_extension_list_builder &&) = delete;
-	u_extension_list_builder &
-	operator=(u_extension_list_builder const &) = delete;
-
 	ExtensionListBuilder builder;
 };
 

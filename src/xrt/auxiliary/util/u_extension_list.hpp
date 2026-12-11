@@ -13,6 +13,7 @@
 #pragma once
 
 #include "u_extension_list.h"
+#include "u_pinned.hpp"
 
 #include <memory>
 #include <vector>
@@ -136,7 +137,7 @@ private:
  * This class allows write-only operations to build up an extension list,
  * which can then be converted to an immutable ExtensionList.
  */
-class ExtensionListBuilder
+class ExtensionListBuilder : public Pinned
 {
 public:
 	//! Default constructor
@@ -156,14 +157,6 @@ public:
 			append(elt);
 		}
 	}
-
-	ExtensionListBuilder(ExtensionListBuilder &&) = delete;
-	ExtensionListBuilder(ExtensionListBuilder const &) = delete;
-
-	ExtensionListBuilder &
-	operator=(ExtensionListBuilder &&) = delete;
-	ExtensionListBuilder &
-	operator=(ExtensionListBuilder const &) = delete;
 
 	/*!
 	 * @brief Append a new string to the builder.

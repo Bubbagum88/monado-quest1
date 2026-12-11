@@ -15,6 +15,7 @@
 #include "xrt/xrt_space.h"
 
 #include "util/u_time.h"
+#include "util/u_pinned.hpp"
 
 #include "common/openvr_logger.hpp"
 
@@ -31,7 +32,13 @@ namespace xrt::state_trackers::openvr {
 
 struct Devices;
 
-struct Device
+/*!
+ * A device exposed through OpenVR.
+ *
+ * Unmovable and uncopyable, to prevent accidental moves which would cause
+ * the pose_space reference counting to be messed up.
+ */
+struct Device : public xrt::auxiliary::util::Pinned
 {
 public: // Fields
 	xrt_device *xdev{nullptr};
@@ -43,12 +50,6 @@ public: // Fields
 public: // Methods
 	Device() = default;
 	Device(openvr_logger &logger, Devices &devices, xrt_device *xdev);
-
-	// Delete the move constructor and move assignment operator to prevent accidental moves which would cause the
-	// pose_space reference counting to be messed up.
-	Device(Device &&) = delete;
-	Device &
-	operator=(Device &&) = delete;
 
 	~Device()
 	{

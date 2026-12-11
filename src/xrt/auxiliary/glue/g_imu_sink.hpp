@@ -11,6 +11,8 @@
 
 #include "xrt/xrt_tracking.h"
 
+#include "util/u_pinned.hpp"
+
 #include "g_catch_guard.hpp"
 #include "g_traits.hpp"
 
@@ -30,7 +32,7 @@ namespace xrt::util {
  * sinks are not part of a frame context graph, so the derived class manages
  * its own lifetime.
  */
-template <class T> class ImuSinkBase
+template <class T> class ImuSinkBase : public xrt::auxiliary::util::Pinned
 {
 public: // Methods
 	ImuSinkBase() noexcept

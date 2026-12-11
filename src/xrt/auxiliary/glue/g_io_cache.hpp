@@ -9,6 +9,8 @@
 #pragma once
 
 #include "xrt/xrt_io_cache.h"
+#include "util/u_pinned.hpp"
+
 #include "g_catch_guard.hpp"
 #include "g_traits.hpp"
 
@@ -23,7 +25,7 @@ namespace xrt::util {
  * limitations because of that. See @ref cpp-glue-wrappers for the guide and
  * conventions for these wrappers.
  */
-template <class T> class IoCacheBase
+template <class T> class IoCacheBase : public xrt::auxiliary::util::Pinned
 {
 public: // Methods
 	IoCacheBase() noexcept

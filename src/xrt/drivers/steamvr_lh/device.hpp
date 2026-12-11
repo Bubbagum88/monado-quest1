@@ -12,6 +12,7 @@
 #include "math/m_relation_history.h"
 
 #include "util/u_template_historybuf.hpp"
+#include "util/u_pinned.hpp"
 #include "xrt/xrt_device.h"
 
 #include "vive/vive_common.h"
@@ -40,7 +41,7 @@
 class Context;
 struct InputClass;
 
-struct DeviceBuilder
+struct DeviceBuilder : public xrt::auxiliary::util::Pinned
 {
 	using ContextPtr = std::shared_ptr<Context>;
 	ContextPtr ctx;
@@ -54,11 +55,6 @@ struct DeviceBuilder
 	              const std::string &p_stream_install)
 	    : ctx{p_ctx}, driver{p_driver}, serial{p_serial}, steam_install{p_stream_install}
 	{}
-
-	// no copies!
-	DeviceBuilder(const DeviceBuilder &) = delete;
-	DeviceBuilder
-	operator=(const DeviceBuilder &) = delete;
 };
 
 class Property

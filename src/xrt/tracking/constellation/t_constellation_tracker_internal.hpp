@@ -197,6 +197,11 @@ public: // Methods
 	setupDebugTracking(void *root);
 };
 
+/*!
+ * A single camera of the tracker.
+ *
+ * Unmovable and uncopyable, since the pointers we pass out to the frame graph need to be stable.
+ */
 struct Camera : util::BlobSinkBase<Camera>
 {
 public: // Fields
@@ -264,14 +269,6 @@ public: // Methods (t_constellation_tracker.cpp)
 	       uint32_t index);
 
 	~Camera();
-
-	// Delete all copy/move ctors, since the pointers we pass out need to be stable
-	Camera(const Camera &) = delete;
-	Camera(Camera &&) = delete;
-	Camera &
-	operator=(const Camera &) = delete;
-	Camera &
-	operator=(Camera &&) = delete;
 
 	std::optional<xrt_pose>
 	getWorldPose(timepoint_ns when_ns);
@@ -353,6 +350,11 @@ public: // Methods
 	DeviceLastPose(xrt_pose Txr_world_device, xrt_pose Tcv_cam_device, timepoint_ns timestamp_ns);
 };
 
+/*!
+ * A single tracked device.
+ *
+ * Unmovable and uncopyable, since the pointers we pass out (e.g. the IMU sink) need to be stable.
+ */
 struct Device : public util::ImuSinkBase<Device>
 {
 public: // Fields
@@ -400,19 +402,17 @@ public: // Methods
 
 	~Device();
 
-	// Delete move constructors
-	Device(const Device &) = delete;
-	Device(Device &&) = delete;
-	Device &
-	operator=(const Device &) = delete;
-	Device &
-	operator=(Device &&) = delete;
-
 	//! @note The interface expects non-const but we don't need to mutate it, it's source-compatible
 	void
 	pushImu(const xrt_imu_sample &sample);
 };
 
+/*!
+ * The constellation tracker itself.
+ *
+ * Unmovable and uncopyable, since the pointers we return (e.g. the frame node and the cameras' back-pointers) need
+ * to be stable.
+ */
 struct ConstellationTracker : public util::FrameNodeBase<ConstellationTracker>
 {
 public: // Fields
@@ -467,14 +467,6 @@ public: // Methods
 	ConstellationTracker(t_constellation_tracker_params *params);
 
 	~ConstellationTracker();
-
-	// Delete all copy/move ctors, since the pointers we return need to be stable
-	ConstellationTracker(const ConstellationTracker &) = delete;
-	ConstellationTracker(ConstellationTracker &&) = delete;
-	ConstellationTracker &
-	operator=(const ConstellationTracker &) = delete;
-	ConstellationTracker &
-	operator=(ConstellationTracker &&) = delete;
 
 	bool
 	needSensorCalibration();

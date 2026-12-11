@@ -12,6 +12,7 @@
 #pragma once
 
 #include "util/u_worker.h"
+#include "util/u_pinned.hpp"
 
 #include <vector>
 #include <cassert>
@@ -89,7 +90,7 @@ public:
  *
  * @ingroup aux_util
  */
-class SharedThreadGroup
+class SharedThreadGroup : public Pinned
 {
 private:
 	u_worker_group *mGroup = nullptr;
@@ -121,13 +122,6 @@ public:
 
 	// No default constructor.
 	SharedThreadGroup() = delete;
-	// Do not move or copy the shared thread group.
-	SharedThreadGroup(SharedThreadGroup const &) = delete;
-	SharedThreadGroup(SharedThreadGroup &&) = delete;
-	SharedThreadGroup &
-	operator=(SharedThreadGroup const &) = delete;
-	SharedThreadGroup &
-	operator=(SharedThreadGroup &&) = delete;
 };
 
 /*!
@@ -136,7 +130,7 @@ public:
  *
  * @ingroup aux_util
  */
-class TaskCollection
+class TaskCollection : public Pinned
 {
 public:
 	typedef std::function<void()> Functor;
@@ -184,15 +178,6 @@ public:
 		u_worker_group_wait_all(mGroup);
 		u_worker_group_reference(&mGroup, nullptr);
 	}
-
-
-	// Do not move or copy the task collection.
-	TaskCollection(TaskCollection const &) = delete;
-	TaskCollection(TaskCollection &&) = delete;
-	TaskCollection &
-	operator=(TaskCollection const &) = delete;
-	TaskCollection &
-	operator=(TaskCollection &&) = delete;
 
 
 private:

@@ -11,6 +11,8 @@
 
 #include "tracking/t_camera_models.hpp"
 
+#include "util/u_pinned.hpp"
+
 #include "math/m_eigen_interop.hpp"
 #include "math/m_quatexpmap.hpp"
 #include "math/m_quatexpmap_bigceres.hpp"
@@ -210,14 +212,10 @@ private: // Fields
 
 public: // Methods
 	//! A single usage of an exclusive scratch buffer, with RAII to unlock
-	struct Usage
+	struct Usage : xrt::auxiliary::util::Pinned
 	{
 		ExclusiveScratchBuffer &owner;
 		std::span<T> buf;
-
-		Usage(const Usage &) = delete;
-		Usage &
-		operator=(const Usage &) = delete;
 
 		Usage(ExclusiveScratchBuffer &owner) : owner(owner), buf(owner.buf)
 		{
@@ -783,18 +781,10 @@ cameraHuberThreshold(int num_residuals)
  * Camera factor Huber losses by residual count, made on first use. The problem borrows them,
  * so this has to outlive it. Map nodes are stable, so the references stay valid.
  */
-class CameraLossCache
+class CameraLossCache : public xrt::auxiliary::util::Pinned
 {
 public:
 	CameraLossCache() = default;
-
-	// Delete move constructors
-	CameraLossCache(const CameraLossCache &) = delete;
-	CameraLossCache(CameraLossCache &&) = delete;
-	CameraLossCache &
-	operator=(const CameraLossCache &) = delete;
-	CameraLossCache &
-	operator=(CameraLossCache &&) = delete;
 
 	ceres::LossFunction &
 	forResidualCount(int num_residuals)

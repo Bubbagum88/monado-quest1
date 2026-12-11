@@ -47,6 +47,8 @@
 #endif
 
 #ifdef __cplusplus
+#include "util/u_pinned.hpp"
+
 extern "C" {
 #endif
 
@@ -834,7 +836,7 @@ namespace xrt::auxiliary::os {
 
 
 //! A class owning an @ref os_mutex
-class Mutex
+class Mutex : public xrt::auxiliary::util::Pinned
 {
 public:
 	//! Construct a mutex
@@ -875,14 +877,6 @@ public:
 	{
 		return &inner_;
 	}
-
-	// Do not copy or delete these mutexes.
-	Mutex(Mutex const &) = delete;
-	Mutex(Mutex &&) = delete;
-	Mutex &
-	operator=(Mutex const &) = delete;
-	Mutex &
-	operator=(Mutex &&) = delete;
 
 private:
 	os_mutex inner_{};

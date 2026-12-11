@@ -11,6 +11,8 @@
 
 #include "xrt/xrt_frame.h"
 
+#include "util/u_pinned.hpp"
+
 #include "g_catch_guard.hpp"
 #include "g_traits.hpp"
 
@@ -29,7 +31,7 @@ namespace xrt::util {
  * so that the object is destroyed together with the @ref xrt_frame_context it
  * is added to.
  */
-template <class T> class FrameNodeBase
+template <class T> class FrameNodeBase : public xrt::auxiliary::util::Pinned
 {
 public: // Methods
 	FrameNodeBase() noexcept

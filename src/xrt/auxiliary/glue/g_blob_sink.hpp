@@ -11,6 +11,8 @@
 
 #include "tracking/t_constellation.h"
 
+#include "util/u_pinned.hpp"
+
 #include "g_catch_guard.hpp"
 #include "g_traits.hpp"
 
@@ -34,7 +36,7 @@ namespace xrt::util {
  *
  * Exceptions thrown from `pushBlobs` are caught and logged.
  */
-template <class T> class BlobSinkBase
+template <class T> class BlobSinkBase : public xrt::auxiliary::util::Pinned
 {
 public: // Methods
 	BlobSinkBase() noexcept

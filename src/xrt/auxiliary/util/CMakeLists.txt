@@ -98,6 +98,7 @@ add_library(
 	u_pacing_app.c
 	u_pacing_compositor.c
 	u_pacing_compositor_fake.c
+	u_pinned.hpp
 	u_pretty_print.c
 	u_pretty_print.h
 	u_prober.c

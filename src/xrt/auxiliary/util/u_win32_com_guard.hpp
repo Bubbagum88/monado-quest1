@@ -17,6 +17,8 @@
 #include "xrt/xrt_windows.h"
 #include "combaseapi.h"
 
+#include "util/u_pinned.hpp"
+
 namespace xrt::auxiliary::util {
 
 /**
@@ -25,18 +27,11 @@ namespace xrt::auxiliary::util {
  * We don't know if the calling thread has initialized COM or how, so this just increments the ref count without
  * really expressing an opinion.
  */
-class ComGuard
+class ComGuard : public Pinned
 {
 public:
 	ComGuard();
 	~ComGuard();
-
-	ComGuard(ComGuard const &) = delete;
-	ComGuard(ComGuard &&) = delete;
-	ComGuard &
-	operator=(ComGuard const &) = delete;
-	ComGuard &
-	operator=(ComGuard &&) = delete;
 
 private:
 	CO_MTA_USAGE_COOKIE m_cookie;

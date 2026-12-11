@@ -13,6 +13,8 @@
 #include "xrt/xrt_device.h"
 #include "util/u_device.h"
 #include "util/u_device_id.h"
+#include "util/u_pinned.hpp"
+
 #include "g_catch_guard.hpp"
 #include "g_traits.hpp"
 
@@ -110,7 +112,7 @@ struct DeviceFunctions
  * are installed, so `T` only has to implement C++ methods for the features it
  * turns on.
  */
-template <class T, DeviceFunctions functions> class DeviceBase
+template <class T, DeviceFunctions functions> class DeviceBase : public xrt::auxiliary::util::Pinned
 {
 public: // Members
 	/*!

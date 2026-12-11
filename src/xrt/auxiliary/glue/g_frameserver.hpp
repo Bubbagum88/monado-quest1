@@ -13,6 +13,8 @@
 
 #include "util/u_frameserver.h"
 
+#include "util/u_pinned.hpp"
+
 #include "g_catch_guard.hpp"
 #include "g_traits.hpp"
 
@@ -44,7 +46,7 @@ struct FrameServerFunctions
  * The identifying fields (name, product, manufacturer, serial and source_id)
  * are zeroed and are to be filled in by the derived class via @ref getXFS.
  */
-template <class T, FrameServerFunctions functions> class FrameServerBase
+template <class T, FrameServerFunctions functions> class FrameServerBase : public xrt::auxiliary::util::Pinned
 {
 public: // Methods
 	FrameServerBase() noexcept
