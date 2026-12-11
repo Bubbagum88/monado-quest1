@@ -25,7 +25,7 @@
     {# Needed to be a mapping so it could be "merged" #}
     FDO_DISTRIBUTION_PACKAGES: '{{image.packages | sort | join(" ")}}'
 {% if "script" in image %}
-    FDO_DISTRIBUTION_EXEC: 'env FDO_CI_CONCURRENT=${FDO_CI_CONCURRENT} bash .gitlab-ci/{{image["script"]}}'
+    FDO_DISTRIBUTION_EXEC: '{% for script in image["script"] %}env FDO_CI_CONCURRENT=${FDO_CI_CONCURRENT} bash .gitlab-ci/{{script}}; {% endfor %}'
 {% endif %}
 {% endfor -%} {%- endfor %}
 

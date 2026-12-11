@@ -252,6 +252,40 @@ ndk:arm64-v8a:clang-tidy:
   script:
     - run-clang-tidy -quiet -allow-no-checks -p build
 
+arch:rust-format:
+  extends:
+    - .build-rules
+    - .monado.image.arch
+  stage: check
+  needs:
+    - arch
+  script:
+    - cargo fmt -- --check
+
+arch:rust-clippy:
+  extends:
+    - .build-rules
+    - .monado.image.arch
+  stage: check
+  needs:
+    - arch
+  script:
+    - .gitlab-ci/prebuild.sh
+    - .gitlab-ci/ci-cmake-build.sh -DXRT_FORCE_RUST=True
+    - cargo clippy -- -D warnings
+
+arch:rust-test:
+  extends:
+    - .build-rules
+    - .monado.image.arch
+  stage: check
+  needs:
+    - arch
+  script:
+    - .gitlab-ci/prebuild.sh
+    - .gitlab-ci/ci-cmake-build.sh -DXRT_FORCE_RUST=True
+    - cargo test
+
 {% for distro in distributions -%} {%- for image in distro.images if "deb_version_suffix" in image %}
 
 {{packaging_job_name(distro, image)}}:

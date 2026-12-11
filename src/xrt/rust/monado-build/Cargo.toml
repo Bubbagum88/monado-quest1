@@ -1,0 +1,23 @@
+# Copyright 2026, UltraDev.
+# SPDX-License-Identifier: BSL-1.0
+
+[package]
+name = "monado-build"
+version = "0.1.0"
+description = "Build-script helper for exposing Monado's build options as Rust cfgs"
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = ["cfgs"]
+bindgen = ["dep:bindgen", "dep:cc", "dep:glob", "dep:regex"]
+cfgs = []
+
+[dependencies]
+bindgen = { version = "0.73.2", optional = true }
+cc = { version = "1.4.5", optional = true }
+glob = { version = "0.3", optional = true }
+regex = { version = "1", optional = true }

@@ -49,6 +49,17 @@ scoop install cmake
 scoop install python
 scoop install vulkan
 scoop install ninja
+scoop install rustup
+
+Get-Date
+Write-Host "Installing Rust & Corrosion"
+rustup default stable
+
+git clone https://github.com/corrosion-rs/corrosion.git
+cmake -Scorrosion -Bbuild -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release
+cmake --install build --config Release
+[Environment]::SetEnvironmentVariable("Path", $env:Path + ";C:/Program Files (x86)/Corrosion", [System.EnvironmentVariableTarget]::Machine) 
 
 Get-Date
 Write-Host "Preparing vcpkg"

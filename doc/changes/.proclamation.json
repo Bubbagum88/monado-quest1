@@ -18,6 +18,10 @@
             "directory": "libmonado",
             "sort_by_prefix": true
         },
+        "Rust":{
+            "directory": "rust",
+            "sort_by_prefix": true
+        },
         "State Trackers": {
             "directory": "state_trackers",
             "sort_by_prefix": true
