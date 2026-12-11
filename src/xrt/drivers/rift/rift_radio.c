@@ -840,13 +840,12 @@ rift_touch_controller_handle_radio_input_report(struct rift_hmd *hmd,
 	struct xrt_vec3 gyro;
 	struct xrt_vec3 accel;
 
-	// For controllers, we apply the rotation matrix first,
-	// and then add the provided factory offsets
+	// Factory calibration: subtract the bias in raw chip axes, then rotate/scale
+	math_vec3_subtract(&c->gyro_offset, &raw_gyro);
 	math_matrix_3x3_transform_vec3((struct xrt_matrix_3x3 *)&c->gyro_calibration, &raw_gyro, &gyro);
-	math_vec3_accum(&c->gyro_offset, &gyro);
 
+	math_vec3_subtract(&c->accel_offset, &raw_accel);
 	math_matrix_3x3_transform_vec3((struct xrt_matrix_3x3 *)&c->accel_calibration, &raw_accel, &accel);
-	math_vec3_accum(&c->accel_offset, &accel);
 
 	controller->input.device_remote_ns +=
 	    (timepoint_ns)(message.touch.timestamp - controller->input.last_device_remote_us) * U_TIME_1US_IN_NS;
