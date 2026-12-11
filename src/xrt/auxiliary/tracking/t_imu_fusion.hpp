@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: BSL-1.0
 /*!
  * @file
- * @brief  C++ sensor fusion/filtering code that uses flexkalman
+ * @brief  C++ sensor fusion/filtering code
  * @author Rylie Pavlik <rylie.pavlik@collabora.com>
+ * @author Beyley Cardellio <ep1cm1n10n123@gmail.com>
  * @ingroup aux_tracking
  */
 
@@ -13,17 +14,17 @@
 #error "This header is C++-only."
 #endif
 
-#include "math/m_lowpass_float.hpp"
-#include "math/m_lowpass_float_vector.hpp"
 #include "math/m_api.h"
+#include "math/m_lowpass_float_vector.hpp"
+#include "math/m_lowpass_float.hpp"
+#include "math/m_quatexpmap.hpp"
+
 #include "util/u_time.h"
 #include "util/u_debug.h"
 #include "util/u_logging.h"
 
 #include <Eigen/Core>
 #include <Eigen/Geometry>
-
-#include "flexkalman/EigenQuatExponentialMap.h"
 
 DEBUG_GET_ONCE_LOG_OPTION(simple_imu_log, "SIMPLE_IMU_LOG", U_LOGGING_WARN)
 
@@ -76,7 +77,7 @@ public:
 	Eigen::Vector3d
 	getRotationVec() const
 	{
-		return flexkalman::util::quat_ln(quat_);
+		return math::quat_ln_so3(quat_);
 	}
 
 	/*!
@@ -215,28 +216,31 @@ SimpleIMUFusion::getPredictedQuat(timepoint_ns timestamp) const
 	}
 	time_duration_ns delta_ns = timestamp - state_time;
 	double dt = time_ns_to_s(delta_ns);
-	return quat_ * flexkalman::util::quat_exp(angVel_ * dt * 0.5);
+	return quat_ * math::quat_exp_so3(angVel_ * dt);
 }
+
 inline bool
 SimpleIMUFusion::handleGyro(Eigen::Vector3d const &gyro, timepoint_ns timestamp)
 {
 	if (!started_) {
-
 		SIMPLE_IMU_DEBUG(
 		    "Discarding gyro report before first usable accel "
 		    "report");
+
 		return false;
 	}
+
 	time_duration_ns delta_ns =
 	    (last_gyro_timestamp_ == 0) ? (time_duration_ns)1e6 : timestamp - last_gyro_timestamp_;
-	if (delta_ns > 1e10) {
 
+	if (delta_ns > 1e10) {
 		SIMPLE_IMU_DEBUG("Clamping integration period");
 		// Limit integration to 1/10th of a second
 		// Does not affect updating the last gyro timestamp.
+
 		delta_ns = (time_duration_ns)1e10;
 	}
-	float dt = time_ns_to_s(delta_ns);
+	double dt = time_ns_to_s(delta_ns);
 	last_gyro_timestamp_ = timestamp;
 	Eigen::Vector3d incRot = gyro * dt;
 	// Crude handling of "approximately zero"
@@ -248,23 +252,25 @@ SimpleIMUFusion::handleGyro(Eigen::Vector3d const &gyro, timepoint_ns timestamp)
 	angVel_ = gyro;
 
 	// Update orientation
-	quat_ = quat_ * flexkalman::util::quat_exp(incRot * 0.5);
+	quat_ = quat_ * math::quat_exp_so3(incRot);
 
 	return true;
 }
+
 inline bool
 SimpleIMUFusion::handleAccel(Eigen::Vector3d const &accel, timepoint_ns timestamp)
 {
 	uint64_t delta_ns = (last_accel_timestamp_ == 0) ? 1e6 : timestamp - last_accel_timestamp_;
-	float dt = time_ns_to_s(delta_ns);
+	double dt = time_ns_to_s(delta_ns);
+
 	if (!started_) {
 		auto diff = std::abs(accel.norm() - MATH_GRAVITY_M_S2);
 		if (diff > 1.) {
 			// We're moving, don't start it now.
-
 			SIMPLE_IMU_DEBUG(
 			    "Can't start tracker with this accel "
 			    "sample: we're moving too much.");
+
 			return false;
 		}
 
