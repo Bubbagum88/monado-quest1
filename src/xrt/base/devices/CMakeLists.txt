@@ -21,3 +21,8 @@ target_link_libraries(
 	PRIVATE aux_util aux_math
 	PUBLIC xrt-interfaces
 	)
+
+if(XRT_BUILD_DRIVER_SOLARXR)
+	target_include_directories(base_devices PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/../../drivers)
+	target_link_libraries(base_devices PRIVATE drv_solarxr)
+endif()
