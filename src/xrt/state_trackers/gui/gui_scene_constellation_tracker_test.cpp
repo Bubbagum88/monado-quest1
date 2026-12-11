@@ -154,10 +154,10 @@ public: // Methods
 			t_constellation_tracker_device_params device_params = {
 			    .led_model = device.led_model,
 			    .imu_sink = nullptr,
-			    .imu_calibration = {},
+			    .fusion_params = {},
 			};
 			// safe value to not trip assert, no imu samples are even pushed
-			device_params.imu_calibration.nominal_sample_interval_ns = U_TIME_1MS_IN_NS;
+			device_params.fusion_params.imu_calibration.nominal_sample_interval_ns = U_TIME_1MS_IN_NS;
 
 			this->tracker->addDevice(&device_params, &stub_device);
 		}

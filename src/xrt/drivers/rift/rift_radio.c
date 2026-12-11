@@ -251,7 +251,14 @@ rift_touch_controller_get_battery_status(struct xrt_device *xdev,
 
 void
 rift_touch_controller_node_break_apart(struct xrt_frame_node *node)
-{}
+{
+	struct rift_touch_controller *controller = rift_touch_controller_from_node(node);
+
+	if (controller->input.use_constellation_poses) {
+		t_constellation_tracker_remove_device(controller->hmd->constellation_tracker,
+		                                      controller->input.constellation_device_id);
+	}
+}
 
 void
 rift_touch_controller_node_destroy(struct xrt_frame_node *node)
@@ -259,11 +266,6 @@ rift_touch_controller_node_destroy(struct xrt_frame_node *node)
 	struct rift_touch_controller *controller = rift_touch_controller_from_node(node);
 
 	u_var_remove_root(controller);
-
-	if (controller->input.use_constellation_poses) {
-		t_constellation_tracker_remove_device(controller->hmd->constellation_tracker,
-		                                      controller->input.constellation_device_id);
-	}
 
 	if (controller->input.mutex_created) {
 		os_mutex_destroy(&controller->input.mutex);
@@ -1349,7 +1351,11 @@ rift_radio_add_controller_to_constellation_tracker(struct rift_touch_controller 
 	struct t_constellation_tracker_device_params params = {
 	    .led_model = controller->input.calibration.tracker_led_model,
 	    .imu_sink = NULL,
-	    .imu_calibration = controller->input.calibration.imu_noise_calibration,
+	    .fusion_params =
+	        {
+	            .imu_calibration = controller->input.calibration.imu_noise_calibration,
+	            .imu_orientation_anchor_rad = DEG_TO_RAD(1), // we trust the CV1 calibration a lot
+	        },
 	};
 
 	int ret = t_constellation_tracker_add_device(    //

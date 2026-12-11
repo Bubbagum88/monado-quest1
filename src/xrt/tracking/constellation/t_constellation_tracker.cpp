@@ -1770,9 +1770,9 @@ ConstellationTracker::addDevice(t_constellation_tracker_device_params *params, t
 	    this->deterministic,                                                   //
 	    id,                                                                    //
 	    new_device->search_model->led_model,                                   //
-	    new_device->params.imu_calibration);                                   //
+	    new_device->params.fusion_params);                                     //
 
-	this->rig_calibration->addDevice(id, new_device->params.imu_calibration);
+	this->rig_calibration->addDevice(id, new_device->params.fusion_params);
 
 	for (auto &mosaic : this->mosaics) {
 		for (auto &camera : mosaic->cameras) {

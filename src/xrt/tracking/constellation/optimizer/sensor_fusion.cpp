@@ -1626,7 +1626,7 @@ struct SensorFusionProblem
 		this->dropPriorIfBlocksMissingLocked(fusion, keyframe_mask);
 
 		const auto &latest_imu_calib = device.getLatestImuCalibration();
-		const xrt_imu_noise_calibration &sensor_calib = device.sensor_calibration;
+		const xrt_imu_noise_calibration &sensor_calib = device.fusion_params.imu_calibration;
 
 		if (keyframe_mask != 0) {
 			auto &imu_extrinsics_block = blocks.imu_extrinsics;
@@ -1905,6 +1905,19 @@ struct SensorFusionProblem
 				        nullptr,                     //
 				        start_imu_bias_block.data(), //
 				        end_imu_bias_block.data())); //
+			}
+
+			/*
+			 * IMU extrinsics anchor residual, unless the driver asked for no anchor.
+			 */
+			if (device.fusion_params.imu_orientation_anchor_rad > 0) {
+				problem.AddResidualBlock(
+				    new ImuExtrinsicsAnchorCostFunction(new ImuExtrinsicsAnchorCostFunctor({
+				        .params = device.fusion_params,
+				        .anchor = map_quat_f64(device.stored_imu_calibration.Qcv_model_imu),
+				    })),
+				    nullptr,                       //
+				    blocks.imu_extrinsics.data()); //
 			}
 
 			{ // Oldest keyframe anchor residuals
@@ -2359,23 +2372,23 @@ struct SensorFusionProblem
 
 Device::Device(t_constellation_device_id_t id,
                const t_constellation_tracker_led_model *led_model,
-               const xrt_imu_noise_calibration &sensor_calibration)
-    : id(id),                                 //
-      led_model(led_model),                   //
-      sensor_calibration(sensor_calibration), //
-      latest_solve(std::nullopt),             //
-      latest_imu_reckon(std::nullopt),        //
-      imu_relation_history(),                 //
-      stored_imu_calibration(),               //
-      imu_write_count(0),                     //
-      imu_samples(),                          //
-      scratch_imu_samples(0)                  //
+               const t_constellation_tracker_device_fusion_params &fusion_params)
+    : id(id),                          //
+      led_model(led_model),            //
+      fusion_params(fusion_params),    //
+      latest_solve(std::nullopt),      //
+      latest_imu_reckon(std::nullopt), //
+      imu_relation_history(),          //
+      stored_imu_calibration(),        //
+      imu_write_count(0),              //
+      imu_samples(),                   //
+      scratch_imu_samples(0)           //
 {
 	// We need this field set.
-	assert(sensor_calibration.nominal_sample_interval_ns > 0);
+	assert(fusion_params.imu_calibration.nominal_sample_interval_ns > 0);
 
-	const size_t imu_samples_for_max_interval =
-	    (kMaxTimeBetweenKeyframesSeconds * U_TIME_1S_IN_NS) / sensor_calibration.nominal_sample_interval_ns;
+	const size_t imu_samples_for_max_interval = (kMaxTimeBetweenKeyframesSeconds * U_TIME_1S_IN_NS) /
+	                                            fusion_params.imu_calibration.nominal_sample_interval_ns;
 
 	assert(imu_samples_for_max_interval > 0); // ensure that it isn't too long
 
@@ -2624,11 +2637,11 @@ SensorFusion::SensorFusion(ceres::Context *context,
                            bool deterministic,
                            t_constellation_device_id_t id,
                            const t_constellation_tracker_led_model *led_model,
-                           const xrt_imu_noise_calibration &sensor_calibration)
+                           const t_constellation_tracker_device_fusion_params &fusion_params)
     : context(context),                                    //
       log_level(debug_get_log_option_sensor_fusion_log()), //
       deterministic(deterministic),                        //
-      device(id, led_model, sensor_calibration),           //
+      device(id, led_model, fusion_params),                //
       sample_queue()                                       //
 {
 	this->problem = new SensorFusionProblem();
@@ -3133,13 +3146,13 @@ SensorFusion::preintegrateDeviceLocked(bool &work_remaining)
 			continue;
 		}
 
-		preintegration.imu_preintegration = preintegrate(std::span<const xrt_imu_sample>(samples_buf.data(),
-		                                                                                 num_samples), //
-		                                                 first_after,                                  //
-		                                                 bias,                                         //
-		                                                 this->device.sensor_calibration,              //
-		                                                 start_keyframe->timestamp_ns,                 //
-		                                                 end_keyframe.timestamp_ns);                   //
+		preintegration.imu_preintegration = preintegrate( //
+		    {samples_buf.data(), num_samples},            //
+		    first_after,                                  //
+		    bias,                                         //
+		    this->device.fusion_params.imu_calibration,   //
+		    start_keyframe->timestamp_ns,                 //
+		    end_keyframe.timestamp_ns);                   //
 
 		preintegration.state = DevicePreintegrationState::Integrated;
 		interval_closed = true;
@@ -3184,12 +3197,13 @@ SensorFusion::reckonToLatestImu(DeviceSolveState &inout_solve)
 	}
 
 	const timepoint_ns start_ns = inout_solve.time_ns;
-	integrateToTimestampHistory(this->snapshot.world_gravity_mag,                                 //
-	                            device.sensor_calibration,                                        //
-	                            inout_solve,                                                      //
-	                            std::span<const xrt_imu_sample>(samples_buf.data(), num_samples), //
-	                            device.imu_relation_history,                                      //
-	                            this);                                                            //
+	integrateToTimestampHistory(                                          //
+	    this->snapshot.world_gravity_mag,                                 //
+	    device.fusion_params.imu_calibration,                             //
+	    inout_solve,                                                      //
+	    std::span<const xrt_imu_sample>(samples_buf.data(), num_samples), //
+	    device.imu_relation_history,                                      //
+	    this);                                                            //
 
 	SF_TRACE(this, "Filled relation history for device %d from %" PRIi64 " to %" PRIi64, device.id, start_ns,
 	         samples_buf[num_samples - 1].timestamp_ns);
@@ -3363,7 +3377,7 @@ SensorFusion::tickLocked(bool have_new_input)
 		    relation,                                     //
 		    keyframe.timestamp_ns,                        //
 		    keyframe.device.covariance,                   //
-		    &this->device.sensor_calibration,             //
+		    &this->device.fusion_params.imu_calibration,  //
 		    keyframe.device.raw_imu_sample,               //
 		    keyframe.device.calibrated_imu_sample,        //
 		    map_vec3_f64(keyframe.device.accel_scale),    //
