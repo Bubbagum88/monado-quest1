@@ -43,6 +43,7 @@ class Context final : public xrt_tracking_origin,
 
 {
 public:
+	std::string steam_dir;
 	Settings settings;
 
 	struct Vec2Components

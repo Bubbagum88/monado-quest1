@@ -40,6 +40,7 @@ template <typename T>
 void
 OptimizerHandUnpackFromVector(const T *in, const KinematicHandLM &state, OptimizerHand<T> &out)
 {
+	constexpr HandLimit the_limit{};
 
 	const Quat<T> pre_wrist_orientation(state.this_frame_pre_rotation);
 	const Vec3<T> pre_wrist_position(state.this_frame_pre_position);
@@ -102,6 +103,8 @@ template <typename T>
 void
 OptimizerHandPackIntoVector(OptimizerHand<T> &in, bool use_hand_size, T *out)
 {
+	constexpr HandLimit the_limit{};
+
 	size_t acc_idx = 0;
 
 #ifdef USE_HAND_TRANSLATION

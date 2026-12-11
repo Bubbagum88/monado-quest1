@@ -83,76 +83,67 @@ enum opengloves_alpha_encoding_key : std::uint8_t
 
 #define OPENGLOVES_ALPHA_ENCODING_VAL_IN_MAP_E_0
 
-static const std::string opengloves_alpha_encoding_key_characters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ()";
-
 static bool
 opengloves_alpha_encoding_is_key_character(const char character)
 {
+	constexpr std::string_view opengloves_alpha_encoding_key_characters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ()";
 	return opengloves_alpha_encoding_key_characters.find(character) != std::string::npos;
 }
-
-static const std::map<std::string, int> opengloves_alpha_encoding_input_key_string{
-    {"A", OPENGLOVES_ALPHA_ENCODING_FinThumb},         // whole thumb curl (default curl value for thumb joints)
-    {"(AB)", OPENGLOVES_ALPHA_ENCODING_FinSplayThumb}, // whole thumb splay thumb joint 3 (doesn't exist, but keeps
-                                                       // consistency with the other fingers
-    {"B", OPENGLOVES_ALPHA_ENCODING_FinIndex},         // whole index curl (default curl value for index joints)
-    {"(BB)", OPENGLOVES_ALPHA_ENCODING_FinSplayIndex}, // whole index splay
-
-    {"C", OPENGLOVES_ALPHA_ENCODING_FinMiddle},         // whole middle curl (default curl value for middle joints)
-    {"(CB)", OPENGLOVES_ALPHA_ENCODING_FinSplayMiddle}, // whole middle splay
-
-    {"D", OPENGLOVES_ALPHA_ENCODING_FinRing},            // whole ring curl (default curl value for
-    {"(DB)", OPENGLOVES_ALPHA_ENCODING_FinSplayRing},    // whole ring splay
-                                                         // ring joints)
-    {"E", OPENGLOVES_ALPHA_ENCODING_FinPinky},           // whole pinky curl (default curl value
-    {"(EB)", OPENGLOVES_ALPHA_ENCODING_FinSplayPinky},   // whole pinky splay
-                                                         // for pinky joints
-    {"(AAA)", OPENGLOVES_ALPHA_ENCODING_FinJointThumb0}, // thumb joint 0
-    {"(AAB)", OPENGLOVES_ALPHA_ENCODING_FinJointThumb1}, // thumb joint 1
-    {"(AAC)", OPENGLOVES_ALPHA_ENCODING_FinJointThumb2}, // thumb joint 2
-    {"(AAD)", OPENGLOVES_ALPHA_ENCODING_FinJointThumb3},
-    {"(BAA)", OPENGLOVES_ALPHA_ENCODING_FinJointIndex0},  // index joint 0
-    {"(BAB)", OPENGLOVES_ALPHA_ENCODING_FinJointIndex1},  // index joint 1
-    {"(BAC)", OPENGLOVES_ALPHA_ENCODING_FinJointIndex2},  // index joint 2
-    {"(BAD)", OPENGLOVES_ALPHA_ENCODING_FinJointIndex3},  // index joint 3
-    {"(CAA)", OPENGLOVES_ALPHA_ENCODING_FinJointMiddle0}, // middle joint 0
-    {"(CAB)", OPENGLOVES_ALPHA_ENCODING_FinJointMiddle1}, // middle joint 1
-    {"(CAC)", OPENGLOVES_ALPHA_ENCODING_FinJointMiddle2}, // middle joint 2
-    {"(CAD)", OPENGLOVES_ALPHA_ENCODING_FinJointMiddle3}, // middle joint 3
-    {"(DAA)", OPENGLOVES_ALPHA_ENCODING_FinJointRing0},   // ring joint 0
-    {"(DAB)", OPENGLOVES_ALPHA_ENCODING_FinJointRing1},   // ring joint 1
-    {"(DAC)", OPENGLOVES_ALPHA_ENCODING_FinJointRing2},   // ring joint 2
-    {"(DAD)", OPENGLOVES_ALPHA_ENCODING_FinJointRing3},   // ring joint 3
-    {"(EAA)", OPENGLOVES_ALPHA_ENCODING_FinJointPinky0},  // pinky joint 0
-    {"(EAB)", OPENGLOVES_ALPHA_ENCODING_FinJointPinky1},  // pinky joint 1
-    {"(EAC)", OPENGLOVES_ALPHA_ENCODING_FinJointPinky2},  // pinky joint 2
-    {"(EAD)", OPENGLOVES_ALPHA_ENCODING_FinJointPinky3},  // pinky joint 3
-    {"F", OPENGLOVES_ALPHA_ENCODING_JoyX},                // joystick x component
-    {"G", OPENGLOVES_ALPHA_ENCODING_JoyY},                // joystick y component
-    {"H", OPENGLOVES_ALPHA_ENCODING_JoyBtn},              // joystick button
-    {"I", OPENGLOVES_ALPHA_ENCODING_BtnTrg},              // trigger button
-    {"J", OPENGLOVES_ALPHA_ENCODING_BtnA},                // A button
-    {"K", OPENGLOVES_ALPHA_ENCODING_BtnB},                // B button
-    {"L", OPENGLOVES_ALPHA_ENCODING_GesGrab},             // grab gesture (boolean)
-    {"M", OPENGLOVES_ALPHA_ENCODING_GesPinch},            // pinch gesture (boolean)
-    {"N", OPENGLOVES_ALPHA_ENCODING_BtnMenu},             // system button pressed (opens SteamVR menu)
-    {"O", OPENGLOVES_ALPHA_ENCODING_BtnCalib},            // calibration button
-    {"P", OPENGLOVES_ALPHA_ENCODING_TrgValue},            // analog trigger value
-    {"", OPENGLOVES_ALPHA_ENCODING_MAX}                   // Junk key
-};
-
-static const std::map<int, std::string> opengloves_alpha_encoding_output_key_string{
-    {OPENGLOVES_ALPHA_ENCODING_FinThumb, "A"},  // thumb force feedback
-    {OPENGLOVES_ALPHA_ENCODING_FinIndex, "B"},  // index force feedback
-    {OPENGLOVES_ALPHA_ENCODING_FinMiddle, "C"}, // middle force feedback
-    {OPENGLOVES_ALPHA_ENCODING_FinRing, "D"},   // ring force feedback
-    {OPENGLOVES_ALPHA_ENCODING_FinPinky, "E"},  // pinky force feedback
-};
 
 static std::map<int, std::string>
 opengloves_alpha_encoding_parse_to_map(const std::string &str)
 {
 	std::map<int, std::string> result;
+
+	const std::map<std::string_view, int> opengloves_alpha_encoding_input_key_string{
+	    {"A", OPENGLOVES_ALPHA_ENCODING_FinThumb},         // whole thumb curl (default curl value for thumb joints)
+	    {"(AB)", OPENGLOVES_ALPHA_ENCODING_FinSplayThumb}, // whole thumb splay thumb joint 3 (doesn't exist, but
+	                                                       // keeps consistency with the other fingers
+	    {"B", OPENGLOVES_ALPHA_ENCODING_FinIndex},         // whole index curl (default curl value for index joints)
+	    {"(BB)", OPENGLOVES_ALPHA_ENCODING_FinSplayIndex}, // whole index splay
+
+	    {"C", OPENGLOVES_ALPHA_ENCODING_FinMiddle}, // whole middle curl (default curl value for middle joints)
+	    {"(CB)", OPENGLOVES_ALPHA_ENCODING_FinSplayMiddle}, // whole middle splay
+
+	    {"D", OPENGLOVES_ALPHA_ENCODING_FinRing},            // whole ring curl (default curl value for
+	    {"(DB)", OPENGLOVES_ALPHA_ENCODING_FinSplayRing},    // whole ring splay
+	                                                         // ring joints)
+	    {"E", OPENGLOVES_ALPHA_ENCODING_FinPinky},           // whole pinky curl (default curl value
+	    {"(EB)", OPENGLOVES_ALPHA_ENCODING_FinSplayPinky},   // whole pinky splay
+	                                                         // for pinky joints
+	    {"(AAA)", OPENGLOVES_ALPHA_ENCODING_FinJointThumb0}, // thumb joint 0
+	    {"(AAB)", OPENGLOVES_ALPHA_ENCODING_FinJointThumb1}, // thumb joint 1
+	    {"(AAC)", OPENGLOVES_ALPHA_ENCODING_FinJointThumb2}, // thumb joint 2
+	    {"(AAD)", OPENGLOVES_ALPHA_ENCODING_FinJointThumb3},
+	    {"(BAA)", OPENGLOVES_ALPHA_ENCODING_FinJointIndex0},  // index joint 0
+	    {"(BAB)", OPENGLOVES_ALPHA_ENCODING_FinJointIndex1},  // index joint 1
+	    {"(BAC)", OPENGLOVES_ALPHA_ENCODING_FinJointIndex2},  // index joint 2
+	    {"(BAD)", OPENGLOVES_ALPHA_ENCODING_FinJointIndex3},  // index joint 3
+	    {"(CAA)", OPENGLOVES_ALPHA_ENCODING_FinJointMiddle0}, // middle joint 0
+	    {"(CAB)", OPENGLOVES_ALPHA_ENCODING_FinJointMiddle1}, // middle joint 1
+	    {"(CAC)", OPENGLOVES_ALPHA_ENCODING_FinJointMiddle2}, // middle joint 2
+	    {"(CAD)", OPENGLOVES_ALPHA_ENCODING_FinJointMiddle3}, // middle joint 3
+	    {"(DAA)", OPENGLOVES_ALPHA_ENCODING_FinJointRing0},   // ring joint 0
+	    {"(DAB)", OPENGLOVES_ALPHA_ENCODING_FinJointRing1},   // ring joint 1
+	    {"(DAC)", OPENGLOVES_ALPHA_ENCODING_FinJointRing2},   // ring joint 2
+	    {"(DAD)", OPENGLOVES_ALPHA_ENCODING_FinJointRing3},   // ring joint 3
+	    {"(EAA)", OPENGLOVES_ALPHA_ENCODING_FinJointPinky0},  // pinky joint 0
+	    {"(EAB)", OPENGLOVES_ALPHA_ENCODING_FinJointPinky1},  // pinky joint 1
+	    {"(EAC)", OPENGLOVES_ALPHA_ENCODING_FinJointPinky2},  // pinky joint 2
+	    {"(EAD)", OPENGLOVES_ALPHA_ENCODING_FinJointPinky3},  // pinky joint 3
+	    {"F", OPENGLOVES_ALPHA_ENCODING_JoyX},                // joystick x component
+	    {"G", OPENGLOVES_ALPHA_ENCODING_JoyY},                // joystick y component
+	    {"H", OPENGLOVES_ALPHA_ENCODING_JoyBtn},              // joystick button
+	    {"I", OPENGLOVES_ALPHA_ENCODING_BtnTrg},              // trigger button
+	    {"J", OPENGLOVES_ALPHA_ENCODING_BtnA},                // A button
+	    {"K", OPENGLOVES_ALPHA_ENCODING_BtnB},                // B button
+	    {"L", OPENGLOVES_ALPHA_ENCODING_GesGrab},             // grab gesture (boolean)
+	    {"M", OPENGLOVES_ALPHA_ENCODING_GesPinch},            // pinch gesture (boolean)
+	    {"N", OPENGLOVES_ALPHA_ENCODING_BtnMenu},             // system button pressed (opens SteamVR menu)
+	    {"O", OPENGLOVES_ALPHA_ENCODING_BtnCalib},            // calibration button
+	    {"P", OPENGLOVES_ALPHA_ENCODING_TrgValue},            // analog trigger value
+	    {"", OPENGLOVES_ALPHA_ENCODING_MAX}                   // Junk key
+	};
 
 	size_t i = 0;
 	while (i < str.length()) {
@@ -261,15 +252,23 @@ opengloves_alpha_encoding_decode(const char *data, struct opengloves_input *out)
 void
 opengloves_alpha_encoding_encode(const struct opengloves_output *output, char *out_buff)
 {
-	sprintf(out_buff, "%s%d%s%d%s%d%s%d%s%d\n",
-	        opengloves_alpha_encoding_output_key_string.at(OPENGLOVES_ALPHA_ENCODING_FinThumb).c_str(),
+	const std::map<int, char> opengloves_alpha_encoding_output_key_string{
+	    {OPENGLOVES_ALPHA_ENCODING_FinThumb, 'A'},  // thumb force feedback
+	    {OPENGLOVES_ALPHA_ENCODING_FinIndex, 'B'},  // index force feedback
+	    {OPENGLOVES_ALPHA_ENCODING_FinMiddle, 'C'}, // middle force feedback
+	    {OPENGLOVES_ALPHA_ENCODING_FinRing, 'D'},   // ring force feedback
+	    {OPENGLOVES_ALPHA_ENCODING_FinPinky, 'E'},  // pinky force feedback
+	};
+
+	sprintf(out_buff, "%c%d%c%d%c%d%c%d%c%d\n",
+	        opengloves_alpha_encoding_output_key_string.at(OPENGLOVES_ALPHA_ENCODING_FinThumb),
 	        (int)(output->force_feedback.thumb * 1000),
-	        opengloves_alpha_encoding_output_key_string.at(OPENGLOVES_ALPHA_ENCODING_FinIndex).c_str(),
+	        opengloves_alpha_encoding_output_key_string.at(OPENGLOVES_ALPHA_ENCODING_FinIndex),
 	        (int)(output->force_feedback.index * 1000),
-	        opengloves_alpha_encoding_output_key_string.at(OPENGLOVES_ALPHA_ENCODING_FinMiddle).c_str(),
+	        opengloves_alpha_encoding_output_key_string.at(OPENGLOVES_ALPHA_ENCODING_FinMiddle),
 	        (int)(output->force_feedback.middle * 1000),
-	        opengloves_alpha_encoding_output_key_string.at(OPENGLOVES_ALPHA_ENCODING_FinRing).c_str(),
+	        opengloves_alpha_encoding_output_key_string.at(OPENGLOVES_ALPHA_ENCODING_FinRing),
 	        (int)(output->force_feedback.ring * 1000),
-	        opengloves_alpha_encoding_output_key_string.at(OPENGLOVES_ALPHA_ENCODING_FinPinky).c_str(),
+	        opengloves_alpha_encoding_output_key_string.at(OPENGLOVES_ALPHA_ENCODING_FinPinky),
 	        (int)(output->force_feedback.little * 1000));
 }

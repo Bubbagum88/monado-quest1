@@ -1525,7 +1525,7 @@ CDeviceDriver_Monado::ComputeInverseDistortion(
 class CServerDriver_Monado : public vr::IServerTrackedDeviceProvider
 {
 public:
-	CServerDriver_Monado() : m_MonadoDeviceDriver(NULL) {}
+	CServerDriver_Monado() noexcept : m_MonadoDeviceDriver(NULL) {}
 
 	// clang-format off
 	virtual ~CServerDriver_Monado() {};
@@ -1744,7 +1744,7 @@ CServerDriver_Monado::RunFrame()
 class CWatchdogDriver_Monado : public vr::IVRWatchdogProvider
 {
 public:
-	CWatchdogDriver_Monado()
+	CWatchdogDriver_Monado() noexcept
 	{
 		ovrd_log("Created watchdog object\n");
 		m_pWatchdogThread = nullptr;

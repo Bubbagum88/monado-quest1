@@ -24,7 +24,7 @@ namespace xrt::tracking::hand::mercury::lm {
 
 // Inlines.
 template <typename T>
-inline T
+constexpr inline T
 rad(T degrees)
 {
 	return degrees * T(M_PI / 180.f);
@@ -427,76 +427,51 @@ struct minmax
 	HandScalar max = 0;
 };
 
-class FingerLimit
+struct FingerLimit
 {
-public:
 	minmax mcp_swing_x = {};
 	minmax mcp_swing_y = {};
-	minmax mcp_twist = {};
+	minmax mcp_twist = {rad<HandScalar>(-4), rad<HandScalar>(4)};
 
-	minmax pxm_swing_x = {};
-	minmax pxm_swing_y = {};
+	minmax pxm_swing_x = {rad<HandScalar>(-100), rad<HandScalar>(20)}; // ??? why is it reversed;
+	minmax pxm_swing_y = {rad<HandScalar>(-20), rad<HandScalar>(20)};
 
-	minmax curls[2] = {}; // int, dst
+	minmax curls[2] = {
+	    // int, dst
+	    {rad<HandScalar>(-90), rad<HandScalar>(0)},
+	    {rad<HandScalar>(-90), rad<HandScalar>(0)},
+	};
 };
 
-class HandLimit
+struct HandLimit
 {
-public:
-	minmax hand_size = {};
+	minmax hand_size = {MIN_HAND_SIZE, MAX_HAND_SIZE};
 
-	minmax thumb_mcp_swing_x = {};
-	minmax thumb_mcp_swing_y = {};
-	minmax thumb_mcp_twist = {};
-	minmax thumb_curls[2] = {};
+	minmax thumb_mcp_swing_x = {rad<HandScalar>(-60), rad<HandScalar>(60)};
+	minmax thumb_mcp_swing_y = {rad<HandScalar>(-60), rad<HandScalar>(60)};
+	minmax thumb_mcp_twist = {rad<HandScalar>(-35), rad<HandScalar>(35)};
+	minmax thumb_curls[2] = {
+	    {rad<HandScalar>(-90), rad<HandScalar>(40)},
+	    {rad<HandScalar>(-90), rad<HandScalar>(40)},
+	};
 
 	FingerLimit fingers[4] = {};
 
-	HandLimit()
+	constexpr HandLimit()
 	{
-		hand_size = {MIN_HAND_SIZE, MAX_HAND_SIZE};
-
-		thumb_mcp_swing_x = {rad<HandScalar>(-60), rad<HandScalar>(60)};
-		thumb_mcp_swing_y = {rad<HandScalar>(-60), rad<HandScalar>(60)};
-		thumb_mcp_twist = {rad<HandScalar>(-35), rad<HandScalar>(35)};
-
-		for (int i = 0; i < 2; i++) {
-			thumb_curls[i] = {rad<HandScalar>(-90), rad<HandScalar>(40)};
-		}
-
-
-		HandScalar margin = 0.0001;
+		constexpr HandScalar margin = 0.0001f;
 
 		fingers[0].mcp_swing_y = {HandScalar(-0.19) - margin, HandScalar(-0.19) + margin};
 		fingers[1].mcp_swing_y = {HandScalar(0.00) - margin, HandScalar(0.00) + margin};
 		fingers[2].mcp_swing_y = {HandScalar(0.19) - margin, HandScalar(0.19) + margin};
 		fingers[3].mcp_swing_y = {HandScalar(0.38) - margin, HandScalar(0.38) + margin};
 
-
 		fingers[0].mcp_swing_x = {HandScalar(-0.02) - margin, HandScalar(-0.02) + margin};
 		fingers[1].mcp_swing_x = {HandScalar(0.00) - margin, HandScalar(0.00) + margin};
 		fingers[2].mcp_swing_x = {HandScalar(0.02) - margin, HandScalar(0.02) + margin};
 		fingers[3].mcp_swing_x = {HandScalar(0.04) - margin, HandScalar(0.04) + margin};
-
-
-		for (int finger_idx = 0; finger_idx < 4; finger_idx++) {
-			FingerLimit &finger = fingers[finger_idx];
-
-			// finger.mcp_swing_x = {rad<HandScalar>(-0.0001), rad<HandScalar>(0.0001)};
-			finger.mcp_twist = {rad<HandScalar>(-4), rad<HandScalar>(4)};
-
-			finger.pxm_swing_x = {rad<HandScalar>(-100), rad<HandScalar>(20)}; // ??? why is it reversed
-			finger.pxm_swing_y = {rad<HandScalar>(-20), rad<HandScalar>(20)};
-
-			for (int i = 0; i < 2; i++) {
-				finger.curls[i] = {rad<HandScalar>(-90), rad<HandScalar>(0)};
-			}
-		}
 	}
 };
-
-static const class HandLimit the_limit = {};
-
 
 template <typename T> struct StereographicObservation
 {

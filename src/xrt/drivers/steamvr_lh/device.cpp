@@ -103,157 +103,6 @@ enum HandSkeletonBone : std::uint8_t
 	eBone_Count
 };
 
-// Adding support for a new controller is a simple as adding it here.
-// The key for the map needs to be the name of input profile as indicated by the lighthouse driver.
-const std::unordered_map<std::string_view, InputClass> controller_classes{
-    {
-        "vive_controller",
-        InputClass{
-            XRT_DEVICE_VIVE_WAND,
-            {
-                XRT_INPUT_VIVE_GRIP_POSE,
-                XRT_INPUT_VIVE_AIM_POSE,
-                XRT_INPUT_GENERIC_PALM_POSE,
-            },
-            {
-                {"/input/application_menu/click", XRT_INPUT_VIVE_MENU_CLICK},
-                {"/input/trackpad/click", XRT_INPUT_VIVE_TRACKPAD_CLICK},
-                {"/input/trackpad/touch", XRT_INPUT_VIVE_TRACKPAD_TOUCH},
-                {"/input/system/click", XRT_INPUT_VIVE_SYSTEM_CLICK},
-                {"/input/trigger/click", XRT_INPUT_VIVE_TRIGGER_CLICK},
-                {"/input/trigger/value", XRT_INPUT_VIVE_TRIGGER_VALUE},
-                {"/input/grip/click", XRT_INPUT_VIVE_SQUEEZE_CLICK},
-                {"/input/trackpad", XRT_INPUT_VIVE_TRACKPAD},
-            },
-        },
-    },
-    {
-        "index_controller",
-        InputClass{
-            XRT_DEVICE_INDEX_CONTROLLER,
-            {
-                XRT_INPUT_INDEX_GRIP_POSE,
-                XRT_INPUT_INDEX_AIM_POSE,
-                XRT_INPUT_GENERIC_PALM_POSE,
-            },
-            {
-                {"/input/system/click", XRT_INPUT_INDEX_SYSTEM_CLICK},
-                {"/input/system/touch", XRT_INPUT_INDEX_SYSTEM_TOUCH},
-                {"/input/a/click", XRT_INPUT_INDEX_A_CLICK},
-                {"/input/a/touch", XRT_INPUT_INDEX_A_TOUCH},
-                {"/input/b/click", XRT_INPUT_INDEX_B_CLICK},
-                {"/input/b/touch", XRT_INPUT_INDEX_B_TOUCH},
-                {"/input/trigger/click", XRT_INPUT_INDEX_TRIGGER_CLICK},
-                {"/input/trigger/touch", XRT_INPUT_INDEX_TRIGGER_TOUCH},
-                {"/input/trigger/value", XRT_INPUT_INDEX_TRIGGER_VALUE},
-                {"/input/grip/force", XRT_INPUT_INDEX_SQUEEZE_FORCE},
-                {"/input/grip/value", XRT_INPUT_INDEX_SQUEEZE_VALUE},
-                {"/input/thumbstick/click", XRT_INPUT_INDEX_THUMBSTICK_CLICK},
-                {"/input/thumbstick/touch", XRT_INPUT_INDEX_THUMBSTICK_TOUCH},
-                {"/input/thumbstick", XRT_INPUT_INDEX_THUMBSTICK},
-                {"/input/trackpad/force", XRT_INPUT_INDEX_TRACKPAD_FORCE},
-                {"/input/trackpad/touch", XRT_INPUT_INDEX_TRACKPAD_TOUCH},
-                {"/input/trackpad", XRT_INPUT_INDEX_TRACKPAD},
-            },
-        },
-    },
-    {
-        "flipvr_controller_vc1b",
-        InputClass{
-            XRT_DEVICE_FLIPVR,
-            {
-                XRT_INPUT_FLIPVR_GRIP_POSE,
-                XRT_INPUT_FLIPVR_AIM_POSE,
-            },
-            {
-                {"/input/system/click", XRT_INPUT_FLIPVR_SYSTEM_CLICK},
-                {"/input/a/click", XRT_INPUT_FLIPVR_A_CLICK},
-                {"/input/a/touch", XRT_INPUT_FLIPVR_A_TOUCH},
-                {"/input/b/click", XRT_INPUT_FLIPVR_B_CLICK},
-                {"/input/b/touch", XRT_INPUT_FLIPVR_B_TOUCH},
-                {"/input/x/click", XRT_INPUT_FLIPVR_X_CLICK},
-                {"/input/x/touch", XRT_INPUT_FLIPVR_X_TOUCH},
-                {"/input/y/click", XRT_INPUT_FLIPVR_Y_CLICK},
-                {"/input/y/touch", XRT_INPUT_FLIPVR_Y_TOUCH},
-                {"/input/trigger/click", XRT_INPUT_FLIPVR_TRIGGER_CLICK},
-                {"/input/trigger/touch", XRT_INPUT_FLIPVR_TRIGGER_TOUCH},
-                {"/input/trigger/value", XRT_INPUT_FLIPVR_TRIGGER_VALUE},
-                {"/input/grip/value", XRT_INPUT_FLIPVR_SQUEEZE_VALUE},
-                {"/input/grip/click", XRT_INPUT_FLIPVR_SQUEEZE_CLICK},
-                {"/input/joystick/click", XRT_INPUT_FLIPVR_THUMBSTICK_CLICK},
-                {"/input/joystick/touch", XRT_INPUT_FLIPVR_THUMBSTICK_TOUCH},
-                {"/input/joystick", XRT_INPUT_FLIPVR_THUMBSTICK},
-            },
-        },
-    },
-    {
-        "vive_tracker",
-        InputClass{
-            XRT_DEVICE_VIVE_TRACKER,
-            {
-                XRT_INPUT_GENERIC_TRACKER_POSE,
-            },
-            {
-                {"/input/power/click", XRT_INPUT_VIVE_TRACKER_SYSTEM_CLICK},
-                {"/input/grip/click", XRT_INPUT_VIVE_TRACKER_SQUEEZE_CLICK},
-                {"/input/application_menu/click", XRT_INPUT_VIVE_TRACKER_MENU_CLICK},
-                {"/input/trigger/click", XRT_INPUT_VIVE_TRACKER_TRIGGER_CLICK},
-                {"/input/thumb/click", XRT_INPUT_VIVE_TRACKER_TRACKPAD_CLICK},
-            },
-        },
-    },
-    {
-        "tundra_tracker",
-        InputClass{
-            XRT_DEVICE_VIVE_TRACKER,
-            {
-                XRT_INPUT_GENERIC_TRACKER_POSE,
-            },
-            {
-                {"/input/power/click", XRT_INPUT_VIVE_TRACKER_SYSTEM_CLICK},
-                {"/input/grip/click", XRT_INPUT_VIVE_TRACKER_SQUEEZE_CLICK},
-                {"/input/application_menu/click", XRT_INPUT_VIVE_TRACKER_MENU_CLICK},
-                {"/input/trigger/click", XRT_INPUT_VIVE_TRACKER_TRIGGER_CLICK},
-                {"/input/thumb/click", XRT_INPUT_VIVE_TRACKER_TRACKPAD_CLICK},
-            },
-        },
-    },
-};
-
-// Used for any HMD that isn't in hmd_classes.
-const InputClass generic_hmd_class{
-    XRT_DEVICE_GENERIC_HMD,
-    {
-        XRT_INPUT_GENERIC_HEAD_POSE,
-    },
-    {
-        {"/proximity", XRT_INPUT_GENERIC_HEAD_DETECT},
-    },
-};
-
-// Adding support for a new HMD is as simple as adding it here.
-// The key for the map is the variant determined from the model number given by the lighthouse driver, as the
-// lighthouse driver gives the same input profile to multiple HMDs (e.g. the Vive Pro and Vive Pro 2).
-const std::unordered_map<VIVE_VARIANT, InputClass> hmd_classes{
-    {
-        VIVE_VARIANT_PRO2,
-        InputClass{
-            XRT_DEVICE_VIVE_PRO2,
-            {
-                XRT_INPUT_GENERIC_HEAD_POSE,
-            },
-            {
-                {"/proximity", XRT_INPUT_GENERIC_HEAD_DETECT},
-                // Paths from the lighthouse vive_pro profile, on VP2 these are fed from the HID device.
-                {"/input/system/click", XRT_INPUT_VIVE_PRO_SYSTEM_CLICK},
-                {"/input/volume_up/click", XRT_INPUT_VIVE_PRO_VOLUP_CLICK},
-                {"/input/volume_down/click", XRT_INPUT_VIVE_PRO_VOLDN_CLICK},
-                {"/input/mute_mic/click", XRT_INPUT_VIVE_PRO_MUTE_MIC_CLICK},
-            },
-        },
-    },
-};
-
 // Template for calling a member function of Device from a free function
 template <typename DeviceType, auto Func, typename Ret, typename... Args>
 inline Ret
@@ -303,6 +152,15 @@ HmdDevice::HmdDevice(const DeviceBuilder &builder) : Device(builder)
 	this->supported.compositor_info = true;
 
 	// Refined once lighthouse gives us the model number, see handle_property_write.
+	const InputClass generic_hmd_class{
+	    XRT_DEVICE_GENERIC_HMD,
+	    {
+	        XRT_INPUT_GENERIC_HEAD_POSE,
+	    },
+	    {
+	        {"/proximity", XRT_INPUT_GENERIC_HEAD_DETECT},
+	    },
+	};
 	set_hmd_class(&generic_hmd_class);
 
 #define SETUP_MEMBER_FUNC(name) this->xrt_device::name = &device_bouncer<HmdDevice, &HmdDevice::name, xrt_result_t>
@@ -451,7 +309,7 @@ ControllerDevice::notify_chirality(bool has_chirality, xrt_hand chirality)
 
 namespace {
 xrt_quat
-from_euler_angles(float x, float y, float z)
+from_euler_angles(float x, float y, float z) noexcept
 {
 	const xrt_vec3 v{x, y, z};
 	xrt_quat out;
@@ -467,28 +325,6 @@ constexpr float frac_pi_2 = pi / 2.0f;
 // are necessary to translate to what OpenXR expects.
 const xrt_quat right_hand_rotate = from_euler_angles(0.0f, frac_pi_2, 0.0f);
 const xrt_quat left_hand_rotate = from_euler_angles(0.0f, frac_pi_2, pi);
-
-xrt_quat
-right_wrist_rotate_init()
-{
-	const xrt_quat rot1 = from_euler_angles(0.0f, 0.0f, frac_pi_2);
-	const xrt_quat rot2 = from_euler_angles(0.0f, pi, 0.0f);
-	xrt_quat ret;
-	math_quat_rotate(&rot1, &rot2, &ret);
-	return ret;
-}
-xrt_quat
-left_wrist_rotate_init()
-{
-	const xrt_quat rot1 = from_euler_angles(pi, 0.0f, 0.0f);
-	const xrt_quat rot2 = from_euler_angles(0.0f, 0.0f, -frac_pi_2);
-	xrt_quat ret;
-	math_quat_rotate(&rot1, &rot2, &ret);
-	return ret;
-}
-
-const xrt_quat right_wrist_rotate = right_wrist_rotate_init();
-const xrt_quat left_wrist_rotate = left_wrist_rotate_init();
 
 xrt_pose
 generate_palm_pose(const xrt_pose &metacarpal_pose, const xrt_pose &proximal_pose)
@@ -625,10 +461,18 @@ ControllerDevice::update_skeleton_transforms(std::span<const vr::VRBoneTransform
 
 	switch (skeleton_hand) {
 	case XRT_HAND_LEFT: {
+		const xrt_quat rot1 = from_euler_angles(pi, 0.0f, 0.0f);
+		const xrt_quat rot2 = from_euler_angles(0.0f, 0.0f, -frac_pi_2);
+		xrt_quat left_wrist_rotate;
+		math_quat_rotate(&rot1, &rot2, &left_wrist_rotate);
 		math_quat_rotate(&wrist_xr.orientation, &left_wrist_rotate, &wrist_xr.orientation);
 		break;
 	}
 	case XRT_HAND_RIGHT: {
+		const xrt_quat rot1 = from_euler_angles(0.0f, 0.0f, frac_pi_2);
+		const xrt_quat rot2 = from_euler_angles(0.0f, pi, 0.0f);
+		xrt_quat right_wrist_rotate;
+		math_quat_rotate(&rot1, &rot2, &right_wrist_rotate);
 		math_quat_rotate(&wrist_xr.orientation, &right_wrist_rotate, &wrist_xr.orientation);
 		break;
 	}
@@ -1381,6 +1225,171 @@ parse_profile(std::string_view path)
 	size_t name_end_idx = path.find_last_of('_');
 	return path.substr(name_start_idx, name_end_idx - name_start_idx);
 }
+
+std::optional<InputClass>
+find_hmd_class(const VIVE_VARIANT variant)
+{
+	// Adding support for a new HMD is as simple as adding it here.
+	// The key for the map is the variant determined from the model number given by the lighthouse driver, as the
+	// lighthouse driver gives the same input profile to multiple HMDs (e.g. the Vive Pro and Vive Pro 2).
+	const std::unordered_map<VIVE_VARIANT, InputClass> hmd_classes{
+	    {
+	        VIVE_VARIANT_PRO2,
+	        InputClass{
+	            XRT_DEVICE_VIVE_PRO2,
+	            {
+	                XRT_INPUT_GENERIC_HEAD_POSE,
+	            },
+	            {
+	                {"/proximity", XRT_INPUT_GENERIC_HEAD_DETECT},
+	                // Paths from the lighthouse vive_pro profile, on VP2 these are fed from the HID device.
+	                {"/input/system/click", XRT_INPUT_VIVE_PRO_SYSTEM_CLICK},
+	                {"/input/volume_up/click", XRT_INPUT_VIVE_PRO_VOLUP_CLICK},
+	                {"/input/volume_down/click", XRT_INPUT_VIVE_PRO_VOLDN_CLICK},
+	                {"/input/mute_mic/click", XRT_INPUT_VIVE_PRO_MUTE_MIC_CLICK},
+	            },
+	        },
+	    },
+	};
+
+	const auto it = hmd_classes.find(variant);
+	if (it == hmd_classes.end()) {
+		return std::nullopt;
+	}
+
+	return it->second;
+}
+
+std::optional<InputClass>
+find_controller_class(const std::string_view profile)
+{
+	// Adding support for a new controller is a simple as adding it here.
+	// The key for the map needs to be the name of input profile as indicated by the lighthouse driver.
+	const std::unordered_map<std::string_view, InputClass> controller_classes{
+	    {
+	        "vive_controller",
+	        InputClass{
+	            XRT_DEVICE_VIVE_WAND,
+	            {
+	                XRT_INPUT_VIVE_GRIP_POSE,
+	                XRT_INPUT_VIVE_AIM_POSE,
+	                XRT_INPUT_GENERIC_PALM_POSE,
+	            },
+	            {
+	                {"/input/application_menu/click", XRT_INPUT_VIVE_MENU_CLICK},
+	                {"/input/trackpad/click", XRT_INPUT_VIVE_TRACKPAD_CLICK},
+	                {"/input/trackpad/touch", XRT_INPUT_VIVE_TRACKPAD_TOUCH},
+	                {"/input/system/click", XRT_INPUT_VIVE_SYSTEM_CLICK},
+	                {"/input/trigger/click", XRT_INPUT_VIVE_TRIGGER_CLICK},
+	                {"/input/trigger/value", XRT_INPUT_VIVE_TRIGGER_VALUE},
+	                {"/input/grip/click", XRT_INPUT_VIVE_SQUEEZE_CLICK},
+	                {"/input/trackpad", XRT_INPUT_VIVE_TRACKPAD},
+	            },
+	        },
+	    },
+	    {
+	        "index_controller",
+	        InputClass{
+	            XRT_DEVICE_INDEX_CONTROLLER,
+	            {
+	                XRT_INPUT_INDEX_GRIP_POSE,
+	                XRT_INPUT_INDEX_AIM_POSE,
+	                XRT_INPUT_GENERIC_PALM_POSE,
+	            },
+	            {
+	                {"/input/system/click", XRT_INPUT_INDEX_SYSTEM_CLICK},
+	                {"/input/system/touch", XRT_INPUT_INDEX_SYSTEM_TOUCH},
+	                {"/input/a/click", XRT_INPUT_INDEX_A_CLICK},
+	                {"/input/a/touch", XRT_INPUT_INDEX_A_TOUCH},
+	                {"/input/b/click", XRT_INPUT_INDEX_B_CLICK},
+	                {"/input/b/touch", XRT_INPUT_INDEX_B_TOUCH},
+	                {"/input/trigger/click", XRT_INPUT_INDEX_TRIGGER_CLICK},
+	                {"/input/trigger/touch", XRT_INPUT_INDEX_TRIGGER_TOUCH},
+	                {"/input/trigger/value", XRT_INPUT_INDEX_TRIGGER_VALUE},
+	                {"/input/grip/force", XRT_INPUT_INDEX_SQUEEZE_FORCE},
+	                {"/input/grip/value", XRT_INPUT_INDEX_SQUEEZE_VALUE},
+	                {"/input/thumbstick/click", XRT_INPUT_INDEX_THUMBSTICK_CLICK},
+	                {"/input/thumbstick/touch", XRT_INPUT_INDEX_THUMBSTICK_TOUCH},
+	                {"/input/thumbstick", XRT_INPUT_INDEX_THUMBSTICK},
+	                {"/input/trackpad/force", XRT_INPUT_INDEX_TRACKPAD_FORCE},
+	                {"/input/trackpad/touch", XRT_INPUT_INDEX_TRACKPAD_TOUCH},
+	                {"/input/trackpad", XRT_INPUT_INDEX_TRACKPAD},
+	            },
+	        },
+	    },
+	    {
+	        "flipvr_controller_vc1b",
+	        InputClass{
+	            XRT_DEVICE_FLIPVR,
+	            {
+	                XRT_INPUT_FLIPVR_GRIP_POSE,
+	                XRT_INPUT_FLIPVR_AIM_POSE,
+	            },
+	            {
+	                {"/input/system/click", XRT_INPUT_FLIPVR_SYSTEM_CLICK},
+	                {"/input/a/click", XRT_INPUT_FLIPVR_A_CLICK},
+	                {"/input/a/touch", XRT_INPUT_FLIPVR_A_TOUCH},
+	                {"/input/b/click", XRT_INPUT_FLIPVR_B_CLICK},
+	                {"/input/b/touch", XRT_INPUT_FLIPVR_B_TOUCH},
+	                {"/input/x/click", XRT_INPUT_FLIPVR_X_CLICK},
+	                {"/input/x/touch", XRT_INPUT_FLIPVR_X_TOUCH},
+	                {"/input/y/click", XRT_INPUT_FLIPVR_Y_CLICK},
+	                {"/input/y/touch", XRT_INPUT_FLIPVR_Y_TOUCH},
+	                {"/input/trigger/click", XRT_INPUT_FLIPVR_TRIGGER_CLICK},
+	                {"/input/trigger/touch", XRT_INPUT_FLIPVR_TRIGGER_TOUCH},
+	                {"/input/trigger/value", XRT_INPUT_FLIPVR_TRIGGER_VALUE},
+	                {"/input/grip/value", XRT_INPUT_FLIPVR_SQUEEZE_VALUE},
+	                {"/input/grip/click", XRT_INPUT_FLIPVR_SQUEEZE_CLICK},
+	                {"/input/joystick/click", XRT_INPUT_FLIPVR_THUMBSTICK_CLICK},
+	                {"/input/joystick/touch", XRT_INPUT_FLIPVR_THUMBSTICK_TOUCH},
+	                {"/input/joystick", XRT_INPUT_FLIPVR_THUMBSTICK},
+	            },
+	        },
+	    },
+	    {
+	        "vive_tracker",
+	        InputClass{
+	            XRT_DEVICE_VIVE_TRACKER,
+	            {
+	                XRT_INPUT_GENERIC_TRACKER_POSE,
+	            },
+	            {
+	                {"/input/power/click", XRT_INPUT_VIVE_TRACKER_SYSTEM_CLICK},
+	                {"/input/grip/click", XRT_INPUT_VIVE_TRACKER_SQUEEZE_CLICK},
+	                {"/input/application_menu/click", XRT_INPUT_VIVE_TRACKER_MENU_CLICK},
+	                {"/input/trigger/click", XRT_INPUT_VIVE_TRACKER_TRIGGER_CLICK},
+	                {"/input/thumb/click", XRT_INPUT_VIVE_TRACKER_TRACKPAD_CLICK},
+	            },
+	        },
+	    },
+	    {
+	        "tundra_tracker",
+	        InputClass{
+	            XRT_DEVICE_VIVE_TRACKER,
+	            {
+	                XRT_INPUT_GENERIC_TRACKER_POSE,
+	            },
+	            {
+	                {"/input/power/click", XRT_INPUT_VIVE_TRACKER_SYSTEM_CLICK},
+	                {"/input/grip/click", XRT_INPUT_VIVE_TRACKER_SQUEEZE_CLICK},
+	                {"/input/application_menu/click", XRT_INPUT_VIVE_TRACKER_MENU_CLICK},
+	                {"/input/trigger/click", XRT_INPUT_VIVE_TRACKER_TRIGGER_CLICK},
+	                {"/input/thumb/click", XRT_INPUT_VIVE_TRACKER_TRACKPAD_CLICK},
+	            },
+	        },
+	    },
+	};
+
+
+	const auto it = controller_classes.find(profile);
+	if (it == controller_classes.end()) {
+		return std::nullopt;
+	}
+
+	return it->second;
+}
+
+
 } // namespace
 
 vr::ETrackedPropertyError
@@ -1583,12 +1592,16 @@ HmdDevice::handle_property_write(const vr::PropertyWrite_t &prop)
 
 	switch (prop.prop) {
 	case vr::Prop_ModelNumber_String: {
-		std::string model_number(static_cast<char *>(prop.pvBuffer), prop.unBufferSize);
+		const std::string model_number(static_cast<char *>(prop.pvBuffer), prop.unBufferSize);
 
 		this->variant = vive_determine_variant(model_number.c_str());
 
-		auto hmd_class = hmd_classes.find(this->variant);
-		set_hmd_class(hmd_class != hmd_classes.end() ? &hmd_class->second : &generic_hmd_class);
+		std::optional<InputClass> hmd_class = find_hmd_class(this->variant);
+		if (hmd_class) {
+			set_hmd_class(&hmd_class.value());
+		} else {
+			DEV_ERR("Could not find hmd class for variant %s", model_number.c_str());
+		}
 
 		return Device::handle_property_write(prop);
 	}
@@ -1664,14 +1677,14 @@ ControllerDevice::handle_property_write(const vr::PropertyWrite_t &prop)
 
 	switch (prop.prop) {
 	case vr::Prop_InputProfilePath_String: {
-		std::string_view profile =
+		const std::string_view profile =
 		    parse_profile(std::string_view(static_cast<char *>(prop.pvBuffer), prop.unBufferSize));
-		auto input_class = controller_classes.find(profile);
-		if (input_class == controller_classes.end()) {
-			DEV_ERR("Could not find input class for controller profile %s", std::string(profile).c_str());
+
+		const std::optional<InputClass> controller_class = find_controller_class(profile);
+		if (controller_class) {
+			set_input_class(&controller_class.value());
 		} else {
-			this->name = input_class->second.name;
-			set_input_class(&input_class->second);
+			DEV_ERR("Could not find input class for controller profile %s", std::string(profile).c_str());
 		}
 		break;
 	}
