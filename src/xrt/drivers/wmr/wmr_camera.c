@@ -23,6 +23,10 @@
 #include "util/u_frame.h"
 #include "util/u_trace_marker.h"
 
+#ifdef XRT_OS_LINUX
+#include "util/u_linux.h"
+#endif
+
 #include "wmr_config.h"
 #include "wmr_protocol.h"
 #include "wmr_camera.h"
@@ -51,6 +55,8 @@ update_expgain(struct wmr_camera *cam, struct xrt_frame **frames);
 #define WMR_CAM_INFO(c, ...) U_LOG_IFL_I((c)->log_level, __VA_ARGS__)
 #define WMR_CAM_WARN(c, ...) U_LOG_IFL_W((c)->log_level, __VA_ARGS__)
 #define WMR_CAM_ERROR(c, ...) U_LOG_IFL_E((c)->log_level, __VA_ARGS__)
+
+#define WMR_CAMERA_USB_INTERFACE_NUM 3
 
 #define CAM_ENDPOINT 0x05
 
@@ -95,7 +101,6 @@ struct wmr_camera
 	bool running;
 
 	struct os_thread_helper usb_thread;
-	int usb_complete;
 
 	struct wmr_camera_config tcam_confs[WMR_MAX_CAMERAS]; //!< Configs for tracking cameras
 	int tcam_count;                                       //!< Number of tracking cameras
@@ -237,21 +242,29 @@ compute_frame_size(struct wmr_camera *cam)
 static void *
 wmr_cam_usb_thread(void *ptr)
 {
-	U_TRACE_SET_THREAD_NAME("WMR: USB-Camera");
+	U_TRACE_SET_THREAD_NAME("WMR USB Camera");
 
 	struct wmr_camera *cam = ptr;
+	os_thread_helper_name(&cam->usb_thread, "WMR: USB-Camera");
+
+#ifdef XRT_OS_LINUX
+	// Try to raise priority of this thread, so we don't miss packets under load
+	u_linux_try_to_set_realtime_priority_on_thread(U_LOGGING_INFO, "WMR: USB-Camera");
+#endif
 
 	os_thread_helper_lock(&cam->usb_thread);
-	while (os_thread_helper_is_running_locked(&cam->usb_thread) && !cam->usb_complete) {
+	while (os_thread_helper_is_running_locked(&cam->usb_thread)) {
 		os_thread_helper_unlock(&cam->usb_thread);
 
-		libusb_handle_events_completed(cam->ctx, &cam->usb_complete);
+		int res = libusb_handle_events_completed(cam->ctx, NULL);
+		if (res != LIBUSB_SUCCESS) {
+			WMR_CAM_ERROR(cam, "USB thread libusb error %s", libusb_strerror(res));
+			break;
+		}
 
 		os_thread_helper_lock(&cam->usb_thread);
 	}
 
-	//! @todo Think this is not needed? what condition are we waiting for?
-	os_thread_helper_wait_locked(&cam->usb_thread);
 	os_thread_helper_unlock(&cam->usb_thread);
 
 	return NULL;
@@ -260,26 +273,12 @@ wmr_cam_usb_thread(void *ptr)
 static int
 send_buffer_to_device(struct wmr_camera *cam, uint8_t *buf, uint8_t len)
 {
-	struct libusb_transfer *xfer;
-	uint8_t *data;
-
-	xfer = libusb_alloc_transfer(0);
-	if (xfer == NULL) {
-		return LIBUSB_ERROR_NO_MEM;
+	int sent = 0;
+	int r = libusb_bulk_transfer(cam->dev, CAM_ENDPOINT | LIBUSB_ENDPOINT_OUT, buf, (int)len, &sent, 0);
+	if (sent != len) {
+		WMR_CAM_WARN(cam, "Transfer only sent %d out of %d", sent, (int)len);
 	}
-
-	data = malloc(len);
-	if (data == NULL) {
-		libusb_free_transfer(xfer);
-		return LIBUSB_ERROR_NO_MEM;
-	}
-
-	memcpy(data, buf, len);
-
-	libusb_fill_bulk_transfer(xfer, cam->dev, CAM_ENDPOINT | LIBUSB_ENDPOINT_OUT, data, len, NULL, NULL, 0);
-	xfer->flags |= LIBUSB_TRANSFER_FREE_BUFFER | LIBUSB_TRANSFER_FREE_TRANSFER;
-
-	return libusb_submit_transfer(xfer);
+	return r;
 }
 
 static int
@@ -470,7 +469,7 @@ wmr_camera_open(struct wmr_camera_open_config *config)
 	}
 
 	if (os_thread_helper_init(&cam->usb_thread) != 0) {
-		WMR_CAM_ERROR(cam, "Failed to initialise threading");
+		WMR_CAM_ERROR(cam, "Failed to initialise camera USB thread");
 		wmr_camera_free(cam);
 		return NULL;
 	}
@@ -486,14 +485,14 @@ wmr_camera_open(struct wmr_camera_open_config *config)
 		goto fail;
 	}
 
-	res = libusb_claim_interface(cam->dev, 3);
+	res = libusb_set_auto_detach_kernel_driver(cam->dev, 1);
 	if (res < 0) {
+		WMR_CAM_ERROR(cam, "Failed to set autodetach on USB device");
 		goto fail;
 	}
 
-	cam->usb_complete = 0;
-	if (os_thread_helper_start(&cam->usb_thread, wmr_cam_usb_thread, cam) != 0) {
-		WMR_CAM_ERROR(cam, "Failed to start camera USB thread");
+	res = libusb_claim_interface(cam->dev, WMR_CAMERA_USB_INTERFACE_NUM);
+	if (res < 0) {
 		goto fail;
 	}
 
@@ -574,23 +573,17 @@ wmr_camera_free(struct wmr_camera *cam)
 {
 	DRV_TRACE_MARKER();
 
-	// Stop the camera.
 	wmr_camera_stop(cam);
 
+	os_thread_helper_destroy(&cam->usb_thread);
+
 	if (cam->ctx != NULL) {
-		int i;
-
-		os_thread_helper_lock(&cam->usb_thread);
-		cam->usb_complete = 1;
-		os_thread_helper_unlock(&cam->usb_thread);
-
 		if (cam->dev != NULL) {
+			libusb_release_interface(cam->dev, WMR_CAMERA_USB_INTERFACE_NUM);
 			libusb_close(cam->dev);
 		}
 
-		os_thread_helper_destroy(&cam->usb_thread);
-
-		for (i = 0; i < NUM_XFERS; i++) {
+		for (size_t i = 0; i < NUM_XFERS; i++) {
 			if (cam->xfers[i] == NULL) {
 				continue;
 			}
@@ -617,6 +610,11 @@ wmr_camera_start(struct wmr_camera *cam)
 	DRV_TRACE_MARKER();
 
 	int res = 0;
+
+	if (os_thread_helper_start(&cam->usb_thread, wmr_cam_usb_thread, cam) != 0) {
+		WMR_CAM_ERROR(cam, "Failed to start camera USB thread");
+		goto fail;
+	}
 
 	if (!compute_frame_size(cam)) {
 		WMR_CAM_WARN(cam, "Invalid config or no head tracking cameras found");
@@ -681,6 +679,8 @@ wmr_camera_stop(struct wmr_camera *cam)
 		return true;
 	}
 	cam->running = false;
+
+	os_thread_helper_stop_and_wait(&cam->usb_thread);
 
 	for (i = 0; i < NUM_XFERS; i++) {
 		if (cam->xfers[i] != NULL) {
