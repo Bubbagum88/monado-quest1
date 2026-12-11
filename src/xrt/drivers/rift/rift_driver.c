@@ -1623,7 +1623,11 @@ rift_add_to_constellation_tracker(struct rift_hmd *hmd, struct t_constellation_t
 {
 	struct t_constellation_tracker_device_params params = {
 	    .led_model = hmd->led_model,
-	    .imu_calibration = RIFT_CV1_IMU_CALIBRATION,
+	    .fusion_params =
+	        {
+	            .imu_calibration = RIFT_CV1_IMU_CALIBRATION,
+	            .imu_orientation_anchor_rad = DEG_TO_RAD(1), // we trust the CV1 calibration a lot
+	        },
 	};
 
 	hmd->constellation_tracker = tracker;
@@ -1641,6 +1645,16 @@ rift_add_to_constellation_tracker(struct rift_hmd *hmd, struct t_constellation_t
 
 	// Mark that we're using constellation poses now
 	hmd->use_constellation_poses = true;
+
+	os_mutex_lock(&hmd->device_mutex);
+	for (uint32_t i = 0; i < ARRAY_SIZE(hmd->radio_state.touch_controllers); i++) {
+		struct rift_touch_controller *controller = hmd->radio_state.touch_controllers[i];
+
+		if (controller != NULL) {
+			rift_radio_add_controller_to_constellation_tracker(controller, tracker);
+		}
+	}
+	os_mutex_unlock(&hmd->device_mutex);
 
 	return 0;
 }

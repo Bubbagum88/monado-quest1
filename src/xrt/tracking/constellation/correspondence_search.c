@@ -184,23 +184,14 @@ correspondence_search_project_pose(struct correspondence_search *cs,
 
 	// See if we need to make a gravity vector alignment check
 	if (mi->search_flags & CS_FLAG_MATCH_GRAVITY) {
-		struct xrt_quat pose_gravity_swing, pose_gravity_twist;
+		// Rotate the device's up into camera space, it should match the camera's up
+		struct xrt_vec3 pose_up;
+		math_quat_rotate_vec3(&pose->orientation, &mi->device_up, &pose_up);
 
-		math_quat_decompose_swing_twist(&pose->orientation, &mi->gravity_vector, &pose_gravity_swing,
-		                                &pose_gravity_twist);
-
-		// Calculate the difference between the amount of gravity swing, ignoring axis
-		float pose_angle = fabsf(acosf(pose_gravity_swing.w)) - fabsf(acosf(mi->gravity_swing.w));
-		if (pose_angle > mi->gravity_tolerance_rad) {
-			CS_FULL_DEBUG(
-			    cs,
-			    "model %d failed pose match - orientation was not within tolerance (error %f deg > %f "
-			    "deg) gravity vec %f %f %f pose %f %f %f %f swing %f %f %f %f prior swing %f %f %f %f",
-			    mi->id, RAD_TO_DEG(pose_angle), RAD_TO_DEG(mi->gravity_tolerance_rad), mi->gravity_vector.x,
-			    mi->gravity_vector.y, mi->gravity_vector.z, pose->orientation.x, pose->orientation.y,
-			    pose->orientation.z, pose->orientation.w, pose_gravity_swing.x, pose_gravity_swing.y,
-			    pose_gravity_swing.z, pose_gravity_swing.w, mi->gravity_swing.x, mi->gravity_swing.y,
-			    mi->gravity_swing.z, mi->gravity_swing.w);
+		if (m_vec3_dot(pose_up, mi->cam_up) < mi->gravity_cos_tolerance) {
+			CS_FULL_DEBUG(cs, "model %d failed pose match - up %f %f %f off from cam up %f %f %f by %f deg",
+			              mi->id, pose_up.x, pose_up.y, pose_up.z, mi->cam_up.x, mi->cam_up.y, mi->cam_up.z,
+			              RAD_TO_DEG(acosf(CLAMP(m_vec3_dot(pose_up, mi->cam_up), -1.f, 1.f))));
 			return false;
 		}
 	}
@@ -966,7 +957,8 @@ correspondence_search_find_one_pose(struct correspondence_search *cs,
                                     struct xrt_pose *inout_pose,
                                     const struct xrt_vec3 *pos_error_thresh,
                                     const struct xrt_vec3 *rot_error_thresh,
-                                    const struct xrt_vec3 *gravity_vector,
+                                    const struct xrt_vec3 *device_up,
+                                    const struct xrt_vec3 *cam_up,
                                     float gravity_tolerance_rad,
                                     struct pose_metrics *out_score)
 {
@@ -996,17 +988,12 @@ correspondence_search_find_one_pose(struct correspondence_search *cs,
 	}
 
 	if (search_flags & CS_FLAG_MATCH_GRAVITY) {
-		struct xrt_quat pose_gravity_twist;
+		assert(device_up != NULL);
+		assert(cam_up != NULL);
 
-		// We need a pose prior to extract the gravity swing to match
-		assert((search_flags & CS_FLAG_HAVE_POSE_PRIOR) != 0);
-		assert(gravity_vector != NULL);
-
-		mi.gravity_vector = *gravity_vector;
-		mi.gravity_tolerance_rad = gravity_tolerance_rad;
-
-		math_quat_decompose_swing_twist(&inout_pose->orientation, gravity_vector, &mi.gravity_swing,
-		                                &pose_gravity_twist);
+		mi.device_up = *device_up;
+		mi.cam_up = *cam_up;
+		mi.gravity_cos_tolerance = cosf(gravity_tolerance_rad);
 	}
 
 	if (search_pose_for_model(cs, &mi) && (mi.match_flags & POSE_MATCH_GOOD)) {
