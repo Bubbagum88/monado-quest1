@@ -649,9 +649,11 @@ do_update_timings_ext_present_timing(struct comp_target_swapchain *cts)
 		return;
 	}
 
+	// In present order, one unfinished presentation holds back all later results.
 	VkPastPresentationTimingInfoEXT info = {
 	    .sType = VK_STRUCTURE_TYPE_PAST_PRESENTATION_TIMING_INFO_EXT,
 	    .pNext = NULL,
+	    .flags = VK_PAST_PRESENTATION_TIMING_ALLOW_OUT_OF_ORDER_RESULTS_BIT_EXT,
 	    .swapchain = cts->swapchain.handle,
 	};
 
