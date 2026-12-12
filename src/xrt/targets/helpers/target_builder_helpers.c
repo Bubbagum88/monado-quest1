@@ -13,6 +13,7 @@
 #include "xrt/xrt_tracking.h"
 
 #include "util/u_debug.h"
+#include "util/u_logging.h"
 #include "util/u_system_helpers.h"
 #include "util/u_builder_helpers.h"
 
@@ -33,8 +34,9 @@ DEBUG_GET_ONCE_FLOAT_OPTION(tracking_origin_offset_z, "XRT_TRACKING_ORIGIN_OFFSE
  *
  */
 
-void
-t_builder_create_space_overseer_legacy(struct xrt_session_event_sink *broadcast,
+xrt_result_t
+t_builder_create_space_overseer_legacy(struct xrt_system_context *xsctx,
+                                       struct xrt_session_event_sink *broadcast,
                                        struct xrt_device *head,
                                        struct xrt_device *eyes,
                                        struct xrt_device *left,
@@ -70,7 +72,9 @@ t_builder_create_space_overseer_legacy(struct xrt_session_event_sink *broadcast,
 	 * Space overseer.
 	 */
 
-	struct b_space_overseer *uso = b_space_overseer_create(broadcast);
+	struct b_space_overseer *uso = NULL;
+	xrt_result_t xret = b_space_overseer_create(xsctx, broadcast, &uso);
+	U_LOG_CHK_AND_RET(u_log_get_global_level(), xret, "b_space_overseer_create");
 
 	b_space_overseer_legacy_setup( //
 	    uso,                       // uso
@@ -83,12 +87,15 @@ t_builder_create_space_overseer_legacy(struct xrt_session_event_sink *broadcast,
 	);
 
 	*out_xso = (struct xrt_space_overseer *)uso;
+
+	return XRT_SUCCESS;
 }
 
 xrt_result_t
 t_builder_roles_helper_open_system(struct xrt_builder *xb,
                                    cJSON *config,
                                    struct xrt_prober *xp,
+                                   struct xrt_system_context *xsctx,
                                    struct xrt_session_event_sink *broadcast,
                                    struct xrt_system_devices **out_xsysd,
                                    struct xrt_space_overseer **out_xso,
@@ -104,11 +111,14 @@ t_builder_roles_helper_open_system(struct xrt_builder *xb,
 	xrt_result_t xret;
 
 	// Use the static system devices helper, no dynamic roles.
-	struct b_system_devices_static *bsysds = b_system_devices_static_allocate();
+	struct b_system_devices_static *bsysds = NULL;
+	xret = b_system_devices_static_allocate(xsctx, &bsysds);
+	U_LOG_CHK_AND_RET(u_log_get_global_level(), xret, "b_system_devices_static_allocate");
 	struct xrt_tracking_origin *origin = &bsysds->base.origin;
 	struct xrt_system_devices *xsysd = &bsysds->base.base;
 	struct xrt_frame_context *xfctx = &bsysds->base.xfctx;
 
+	// xsysd is registered with xsctx and will be torn down by the caller on error.
 	xret = fn(  //
 	    xb,     // xb
 	    config, // config
@@ -117,10 +127,7 @@ t_builder_roles_helper_open_system(struct xrt_builder *xb,
 	    xsysd,  // xsysd
 	    xfctx,  // xfctx
 	    &tbo);  // tbo
-	if (xret != XRT_SUCCESS) {
-		xrt_system_devices_destroy(&xsysd);
-		return xret;
-	}
+	U_LOG_CHK_AND_RET(u_log_get_global_level(), xret, "fn");
 
 	/*
 	 * Assign to role(s).
@@ -142,30 +149,30 @@ t_builder_roles_helper_open_system(struct xrt_builder *xb,
 	    tbo.left,                            // left
 	    tbo.right,                           // right
 	    tbo.gamepad);                        // gamepad
-	if (xret != XRT_SUCCESS) {
-		xrt_system_devices_destroy(&xsysd);
-		return xret;
-	}
+	U_LOG_CHK_AND_RET(u_log_get_global_level(), xret, "b_system_devices_static_finalize");
 
 
 	/*
 	 * Create the space overseer.
 	 */
 
+	xret = t_builder_create_space_overseer_legacy( //
+	    xsctx,                                     // xsctx
+	    broadcast,                                 // broadcast
+	    tbo.head,                                  // head
+	    tbo.eyes,                                  // eyes
+	    tbo.left,                                  // left
+	    tbo.right,                                 // right
+	    tbo.gamepad,                               // gamepad
+	    xsysd->static_xdevs,                       // xdevs
+	    xsysd->static_xdev_count,                  // xdev_count
+	    false,                                     // root_is_unbounded
+	    &tbo.T_stage_local,                        // T_stage_local
+	    true,                                      // per_app_local_spaces
+	    out_xso);                                  // out_xso
+	U_LOG_CHK_AND_RET(u_log_get_global_level(), xret, "t_builder_create_space_overseer_legacy");
+
 	*out_xsysd = xsysd;
-	t_builder_create_space_overseer_legacy( //
-	    broadcast,                          // broadcast
-	    tbo.head,                           // head
-	    tbo.eyes,                           // eyes
-	    tbo.left,                           // left
-	    tbo.right,                          // right
-	    tbo.gamepad,                        // gamepad
-	    xsysd->static_xdevs,                // xdevs
-	    xsysd->static_xdev_count,           // xdev_count
-	    false,                              // root_is_unbounded
-	    &tbo.T_stage_local,                 // T_stage_local
-	    true,                               // per_app_local_spaces
-	    out_xso);                           // out_xso
 
 	return XRT_SUCCESS;
 }
@@ -174,6 +181,7 @@ xrt_result_t
 t_builder_open_system_static_roles(struct xrt_builder *xb,
                                    cJSON *config,
                                    struct xrt_prober *xp,
+                                   struct xrt_system_context *xsctx,
                                    struct xrt_session_event_sink *broadcast,
                                    struct xrt_system_devices **out_xsysd,
                                    struct xrt_space_overseer **out_xso)
@@ -184,6 +192,7 @@ t_builder_open_system_static_roles(struct xrt_builder *xb,
 	    xb,                                    //
 	    config,                                //
 	    xp,                                    //
+	    xsctx,                                 //
 	    broadcast,                             //
 	    out_xsysd,                             //
 	    out_xso,                               //

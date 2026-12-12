@@ -24,7 +24,9 @@
 #include "util/u_var.h"
 #include "util/u_sink.h"
 #include "util/u_debug.h"
+#include "util/u_logging.h"
 #include "util/u_pretty_print.h"
+#include "b_system.h"
 #include "b_system_devices.h"
 
 #include "gui_common.h"
@@ -46,9 +48,13 @@ void
 gui_scene_record_euroc(struct gui_program *p)
 {
 	// Placeholder so that gui_scene_debug doesn't try to probe.
-	struct b_system_devices *bsysd = b_system_devices_allocate();
+	struct b_system *bsys = b_system_create();
+	assert(bsys != NULL); // Should never fail.
+
+	struct b_system_devices *bsysd = NULL;
+	xrt_result_t xret = b_system_devices_allocate(&bsys->ctx.base, &bsysd);
+	U_LOG_CHK_WITH_GOTO(u_log_get_global_level(), xret, "b_system_devices_allocate", err_destroy);
 	struct xrt_system_devices *xsysd = &bsysd->base;
-	p->xsysd = xsysd;
 
 	struct xrt_frame_context xfctx;
 	struct depthai_slam_startup_settings settings = {0};
@@ -65,9 +71,11 @@ gui_scene_record_euroc(struct gui_program *p)
 	struct xrt_fs *the_fs = depthai_fs_slam(&xfctx, &settings);
 
 	if (the_fs == NULL) {
-		xrt_system_devices_destroy(&xsysd);
-		return;
+		goto err_destroy;
 	}
+
+	p->xsys = &bsys->base;
+	p->xsysd = xsysd;
 
 
 	struct xrt_slam_sinks *slam_sinks = NULL;
@@ -90,6 +98,11 @@ gui_scene_record_euroc(struct gui_program *p)
 	xrt_fs_slam_stream_start(the_fs, &gen_lock);
 
 	gui_scene_debug(p);
+
+	return;
+
+err_destroy:
+	b_system_destroy(&bsys);
 }
 
 
