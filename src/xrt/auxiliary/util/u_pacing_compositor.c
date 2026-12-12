@@ -30,6 +30,8 @@ DEBUG_GET_ONCE_LOG_OPTION(log_level, "U_PACING_COMPOSITOR_LOG", U_LOGGING_WARN)
 
 #define NUM_FRAMES 16
 
+#define USED_TIME_COUNT 256
+
 #define PRESENT_SLOP_NS (U_TIME_HALF_MS_IN_NS)
 
 DEBUG_GET_ONCE_FLOAT_OPTION(present_to_display_offset_ms, "U_PACING_COMP_PRESENT_TO_DISPLAY_OFFSET_MS", 4.0f)
@@ -88,6 +90,7 @@ struct frame
 	int64_t present_margin_ns;
 	int64_t actual_present_time_ns;
 	int64_t earliest_present_time_ns;
+	int64_t gpu_end_ns;
 
 	enum frame_state state;
 };
@@ -143,6 +146,14 @@ struct pacing_compositor
 	 * Frame store.
 	 */
 	struct frame frames[NUM_FRAMES];
+
+	//! Wake up to the end of the GPU work, for the last frames.
+	int64_t used_time_ns[USED_TIME_COUNT];
+	uint32_t used_time_count;
+	uint32_t used_time_next;
+
+	//! Headroom from misses, fading by one miss's worth every USED_TIME_COUNT good frames.
+	int64_t missed_extra_ns;
 };
 
 
@@ -231,6 +242,7 @@ create_frame(struct pacing_compositor *pc, enum frame_state state)
 
 	f->frame_id = frame_id;
 	f->state = state;
+	f->gpu_end_ns = 0;
 
 	return f;
 }
@@ -353,6 +365,26 @@ predict_next_frame(struct pacing_compositor *pc, struct frame *f, int64_t now_ns
 }
 
 static void
+update_comp_time_from_window(struct pacing_compositor *pc)
+{
+	int64_t longest_ns = 0;
+	for (uint32_t i = 0; i < pc->used_time_count; i++) {
+		if (pc->used_time_ns[i] > longest_ns) {
+			longest_ns = pc->used_time_ns[i];
+		}
+	}
+
+	int64_t comp_time_ns = longest_ns + pc->missed_extra_ns;
+
+	// Few samples say little, so stay at the maximum until the window is full.
+	if (pc->used_time_count < USED_TIME_COUNT || comp_time_ns > pc->comp_time_max_ns) {
+		comp_time_ns = pc->comp_time_max_ns;
+	}
+
+	pc->comp_time_ns = comp_time_ns;
+}
+
+static void
 adjust_comp_time(struct pacing_compositor *pc, struct frame *f)
 {
 	int64_t comp_time_ns = pc->comp_time_ns;
@@ -362,12 +394,33 @@ adjust_comp_time(struct pacing_compositor *pc, struct frame *f)
 		double missed_ms = ns_to_ms(f->actual_present_time_ns - f->desired_present_time_ns);
 		UPC_LOG_W("Frame %" PRIu64 " missed by %.2f!", f->frame_id, missed_ms);
 
+		if (f->gpu_end_ns != 0) {
+			// Until the window is full the compositor already has the maximum.
+			if (pc->used_time_count == USED_TIME_COUNT) {
+				pc->missed_extra_ns += pc->adjust_missed_ns;
+				if (pc->missed_extra_ns > pc->comp_time_max_ns) {
+					pc->missed_extra_ns = pc->comp_time_max_ns;
+				}
+			}
+			update_comp_time_from_window(pc);
+			return;
+		}
+
 		comp_time_ns += pc->adjust_missed_ns;
 		if (comp_time_ns > pc->comp_time_max_ns) {
 			comp_time_ns = pc->comp_time_max_ns;
 		}
 
 		pc->comp_time_ns = comp_time_ns;
+		return;
+	}
+
+	if (f->gpu_end_ns != 0) {
+		pc->missed_extra_ns -= pc->adjust_missed_ns / USED_TIME_COUNT;
+		if (pc->missed_extra_ns < 0) {
+			pc->missed_extra_ns = 0;
+		}
+		update_comp_time_from_window(pc);
 		return;
 	}
 
@@ -716,6 +769,19 @@ static void
 pc_info_gpu(
     struct u_pacing_compositor *upc, int64_t frame_id, int64_t gpu_start_ns, int64_t gpu_end_ns, int64_t when_ns)
 {
+	struct pacing_compositor *pc = pacing_compositor(upc);
+
+	struct frame *f = get_frame(pc, frame_id);
+	if (f->frame_id == frame_id && gpu_end_ns > f->wake_up_time_ns) {
+		f->gpu_end_ns = gpu_end_ns;
+		pc->used_time_ns[pc->used_time_next] = gpu_end_ns - f->wake_up_time_ns;
+		pc->used_time_next = (pc->used_time_next + 1) % USED_TIME_COUNT;
+		if (pc->used_time_count < USED_TIME_COUNT) {
+			pc->used_time_count++;
+		}
+		update_comp_time_from_window(pc);
+	}
+
 	if (u_metrics_is_active()) {
 		struct u_metrics_system_gpu_info umgi = {
 		    .frame_id = frame_id,

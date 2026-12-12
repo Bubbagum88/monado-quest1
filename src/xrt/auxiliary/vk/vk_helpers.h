@@ -212,12 +212,29 @@ struct vk_bundle
 		//! Was KHR_present_wait2 requested, available, and enabled?
 		bool present_wait2;
 
+		//! What EXT_present_timing features are available?
+		struct
+		{
+			//! Is the vkGetPastPresentationTimingEXT function supported?
+			bool get_present_timing;
+
+			//! Is specifying absolute target present times supported?
+			bool at_absolute_time;
+		} present_timing;
+
 		//! Was KHR_video_maintenance1 requested, available, and enabled?
 		bool video_maintenance_1;
 
 		//! Was EXT_image_tiling_control requested, available, and enabled?
 		bool image_tiling_control;
 	} features;
+
+	//! The calibrateable time domains of the physical device.
+	VkTimeDomainEXT calibrated_time_domains[8];
+	uint32_t calibrated_time_domain_count;
+
+	//! Can CPU_TIME_DOMAIN be calibrated?
+	bool has_calibrated_cpu_time;
 
 	struct
 	{
@@ -730,6 +747,11 @@ struct vk_device_features
 	bool present_id2;
 	bool present_wait;
 	bool present_wait2;
+	struct
+	{
+		bool get_present_timing;
+		bool at_absolute_time;
+	} present_timing;
 	bool video_maintenance_1;
 	bool image_tiling_control;
 };
@@ -1300,6 +1322,26 @@ vk_create_timeline_semaphore_from_native(struct vk_bundle *vk, xrt_graphics_sync
  */
 
 #if defined(VK_EXT_calibrated_timestamps) || defined(VK_KHR_calibrated_timestamps) || defined(XRT_DOXYGEN)
+
+#if defined(XRT_OS_LINUX) || defined(XRT_OS_OSX)
+#define CPU_TIME_DOMAIN VK_TIME_DOMAIN_CLOCK_MONOTONIC_EXT
+#elif defined(XRT_OS_WINDOWS)
+#define CPU_TIME_DOMAIN VK_TIME_DOMAIN_QUERY_PERFORMANCE_COUNTER_EXT
+#else
+#error "Vulkan timestamp domain needs porting"
+#endif
+
+/*!
+ * Get the list of calibrateable time domains from the physical device.
+ *
+ * @param vk                   The Vulkan bundle.
+ * @param[in,out] in_out_count The size of @p out_domains, then the number of time domains written.
+ * @param[out] out_domains     The calibrateable time domains.
+ *
+ * @ingroup aux_vk
+ */
+XRT_CHECK_RESULT VkResult
+vk_get_calibrateable_time_domains(struct vk_bundle *vk, uint32_t *in_out_count, VkTimeDomainEXT *out_domains);
 
 /*!
  * Convert timestamps in GPU ticks (as return by VkQueryPool timestamp queries)

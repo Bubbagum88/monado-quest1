@@ -17,14 +17,6 @@
 
 #if defined(VK_EXT_calibrated_timestamps) || defined(VK_KHR_calibrated_timestamps)
 
-#if defined(XRT_OS_LINUX) || defined(XRT_OS_OSX)
-#define CPU_TIME_DOMAIN VK_TIME_DOMAIN_CLOCK_MONOTONIC_EXT
-#elif defined(XRT_OS_WINDOWS)
-#define CPU_TIME_DOMAIN VK_TIME_DOMAIN_QUERY_PERFORMANCE_COUNTER_EXT
-#else
-#error "Vulkan timestamp domain needs porting"
-#endif
-
 /*
  *
  * Helper(s)
@@ -137,6 +129,27 @@ convert_timestamps(struct vk_bundle *vk,
  * 'Exported' function(s).
  *
  */
+
+XRT_CHECK_RESULT VkResult
+vk_get_calibrateable_time_domains(struct vk_bundle *vk, uint32_t *in_out_count, VkTimeDomainEXT *out_domains)
+{
+#ifdef VK_KHR_calibrated_timestamps
+	if (vk->has_KHR_calibrated_timestamps) {
+		return vk->vkGetPhysicalDeviceCalibrateableTimeDomainsKHR(vk->physical_device, in_out_count,
+		                                                          out_domains);
+	} else
+#endif
+#ifdef VK_EXT_calibrated_timestamps
+	    if (vk->has_EXT_calibrated_timestamps) {
+		return vk->vkGetPhysicalDeviceCalibrateableTimeDomainsEXT(vk->physical_device, in_out_count,
+		                                                          out_domains);
+	} else
+#endif
+	{
+		VK_ERROR(vk, "VK_{EXT,KHR}_calibrated_timestamps not enabled");
+		return VK_ERROR_EXTENSION_NOT_PRESENT;
+	}
+}
 
 XRT_CHECK_RESULT VkResult
 vk_convert_device_timestamps_to_host_ns(struct vk_bundle *vk, uint32_t count, uint64_t *in_out_timestamps)
