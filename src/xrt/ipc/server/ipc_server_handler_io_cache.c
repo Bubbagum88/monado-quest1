@@ -74,6 +74,15 @@ ipc_handle_io_cache_create(volatile struct ipc_client_state *ics, uint32_t *out_
 }
 
 xrt_result_t
+ipc_handle_io_cache_get_generation_id(volatile struct ipc_client_state *ics, uint32_t id, uint64_t *out_generation_id)
+{
+	struct xrt_io_cache *xic = NULL;
+	GET_XIC_OR_RETURN(ics, id, xic);
+
+	return xrt_io_cache_get_generation_id(xic, out_generation_id);
+}
+
+xrt_result_t
 ipc_handle_io_cache_get_info(volatile struct ipc_client_state *ics, uint32_t id, struct xrt_io_cache_info *out_info)
 {
 	struct xrt_io_cache *xic = NULL;

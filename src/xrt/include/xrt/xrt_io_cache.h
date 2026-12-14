@@ -146,6 +146,14 @@ struct xrt_io_cache_info
 struct xrt_io_cache
 {
 	/*!
+	 * Query the current layout generation, cheaper than @ref get_info.
+	 *
+	 * @param xic            Pointer to self.
+	 * @param out_generation_id Resulting @ref xrt_io_cache_info::generation_id.
+	 */
+	xrt_result_t (*get_generation_id)(struct xrt_io_cache *xic, uint64_t *out_generation_id);
+
+	/*!
 	 * Query the current cache layout.
 	 *
 	 * @param xic      Pointer to self.
@@ -220,6 +228,17 @@ struct xrt_io_cache
 	 */
 	void (*destroy)(struct xrt_io_cache *xic);
 };
+
+/*!
+ * @copydoc xrt_io_cache::get_generation_id
+ *
+ * @public @memberof xrt_io_cache
+ */
+XRT_NONNULL_ALL static inline xrt_result_t
+xrt_io_cache_get_generation_id(struct xrt_io_cache *xic, uint64_t *out_generation_id)
+{
+	return xic->get_generation_id(xic, out_generation_id);
+}
 
 /*!
  * @copydoc xrt_io_cache::get_info

@@ -96,6 +96,23 @@ create_io_cache(xrt_system_devices *xsysd, xrt_space_overseer *xso, xrt_io_cache
 IoCache::IoCache(xrt_system_devices *xsysd, xrt_space_overseer *xso) : mSystemDevices(xsysd), mXso(xso) {}
 
 xrt_result_t
+IoCache::getGenerationId(uint64_t *out_generation_id)
+{
+	assert(out_generation_id != nullptr);
+
+	xrt_system_roles roles = XRT_SYSTEM_ROLES_INIT;
+	xrt_result_t xret = xrt_system_devices_get_roles(mSystemDevices, &roles);
+	if (xret != XRT_SUCCESS) {
+		BIC_WARN("Failed to get device roles: %i", xret);
+		return xret;
+	}
+
+	*out_generation_id = roles.generation_id;
+
+	return XRT_SUCCESS;
+}
+
+xrt_result_t
 IoCache::getInfo(xrt_io_cache_info *out_info)
 {
 	assert(out_info != nullptr);

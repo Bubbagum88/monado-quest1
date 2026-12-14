@@ -35,6 +35,14 @@ ipc_client_io_cache(struct xrt_io_cache *xic)
 }
 
 static xrt_result_t
+io_cache_get_generation_id(struct xrt_io_cache *xic, uint64_t *out_generation_id)
+{
+	struct ipc_client_io_cache *icic = ipc_client_io_cache(xic);
+
+	return ipc_call_io_cache_get_generation_id(icic->ipc_c, icic->id, out_generation_id);
+}
+
+static xrt_result_t
 io_cache_get_info(struct xrt_io_cache *xic, struct xrt_io_cache_info *out_info)
 {
 	struct ipc_client_io_cache *icic = ipc_client_io_cache(xic);
@@ -185,6 +193,7 @@ ipc_client_io_cache_create(struct ipc_connection *ipc_c, uint32_t id, struct xrt
 		return XRT_ERROR_ALLOCATION;
 	}
 
+	icic->base.get_generation_id = io_cache_get_generation_id;
 	icic->base.get_info = io_cache_get_info;
 	icic->base.read = io_cache_read;
 	icic->base.create_space = io_cache_create_space;
