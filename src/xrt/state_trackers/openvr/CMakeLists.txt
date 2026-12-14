@@ -184,7 +184,7 @@ endif()
 target_link_libraries(
 	st_openvr
 	PRIVATE xrt-interfaces xrt-external-openvr
-	PUBLIC aux_os aux_glue comp_client
+	PUBLIC aux_os aux_glue comp_client aux_glue
 	)
 
 target_include_directories(st_openvr PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/)

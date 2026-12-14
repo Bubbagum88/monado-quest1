@@ -145,15 +145,22 @@ Devices::updateCacheLocked(openvr_logger &logger)
 {
 	xrt_result_t xret;
 
+	uint64_t generation_id = 0;
+	xret = xrt_io_cache_get_generation_id(this->xic, &generation_id);
+	if (xret != XRT_SUCCESS) {
+		OPENVR_LOG_ERROR_XRET(logger, "Failed to get xrt_io_cache generation id", xret);
+		return xret;
+	}
+
+	if (generation_id == this->xic_info.generation_id) {
+		return XRT_SUCCESS;
+	}
+
 	struct xrt_io_cache_info xic_info;
 	xret = xrt_io_cache_get_info(this->xic, &xic_info);
 	if (xret != XRT_SUCCESS) {
 		OPENVR_LOG_ERROR_XRET(logger, "Failed to get xrt_io_cache_info", xret);
 		return xret;
-	}
-
-	if (xic_info.generation_id == this->xic_info.generation_id) {
-		return XRT_SUCCESS;
 	}
 
 	// Zero if there is no head device.
