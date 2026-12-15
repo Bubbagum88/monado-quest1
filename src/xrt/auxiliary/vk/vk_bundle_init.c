@@ -1304,7 +1304,10 @@ vk_deinit_mutex(struct vk_bundle *vk)
 
 	for (uint32_t i = 0; i < ARRAY_SIZE(vk->queues); ++i) {
 		struct vk_bundle_queue *q = &vk->queues[i];
-		os_mutex_destroy(&q->mutex);
+		// A failed Vulkan init gets here before vk_init_mutex ran: do not destroy what was never made.
+		if (q->mutex.initialized) {
+			os_mutex_destroy(&q->mutex);
+		}
 		q->mutex = (struct os_mutex){0};
 	}
 	return VK_SUCCESS;
