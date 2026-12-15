@@ -1,0 +1,1 @@
+drop16 = drop15 + compositor wake 6 ms ahead (was 3) to cut slipped frames; property debug.monado.comp_time_ms overrides (restart service). q1posed unchanged from drop15. UNTESTED; the 6 ms is a guess.
