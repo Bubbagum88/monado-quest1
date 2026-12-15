@@ -556,7 +556,8 @@ static const char *optional_instance_extensions[] = {
 #ifdef VK_EXT_display_surface_counter
     VK_EXT_DISPLAY_SURFACE_COUNTER_EXTENSION_NAME,
 #endif
-#if defined VK_EXT_debug_utils && !defined NDEBUG
+// Not on Android: the Quest 1 Adreno driver lists it but vkCreateInstance rejects it (EXTENSION_NOT_PRESENT).
+#if defined VK_EXT_debug_utils && !defined NDEBUG && !defined(XRT_OS_ANDROID)
     VK_EXT_DEBUG_UTILS_EXTENSION_NAME,
 #endif
 };
