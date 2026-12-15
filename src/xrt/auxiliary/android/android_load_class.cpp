@@ -53,6 +53,20 @@ getRuntimeSourceDir()
 	return dir;
 }
 
+/*!
+ * True when this library sits in an APK's own directory (/lib/ or base.apk! in its path).
+ */
+static bool
+runtimeLibIsInApkDir()
+{
+	Dl_info info{};
+	if (!dladdr((void *)&runtimeLibIsInApkDir, &info) || info.dli_fname == nullptr) {
+		return true; // keep the old behaviour
+	}
+	std::string path = info.dli_fname;
+	return path.find("/lib/") != std::string::npos || path.find("/base.apk!") != std::string::npos;
+}
+
 ApplicationInfo
 getAppInfo(std::string const &packageName, jobject application_context)
 {
@@ -158,6 +172,19 @@ loadClassFromRuntimeApk(jobject application_context, const char *clazz_name)
 	if (!application_context) {
 		U_LOG_E("Could not load class %s, invalid context", clazz_name);
 		return {};
+	}
+
+	if (!runtimeLibIsInApkDir()) {
+		// The runtime library is not in the runtime APK's directory (for example a system image that
+		// puts it in /system/lib64 so apps can load it by name), so the APK cannot be found from the
+		// library's path: ask the package manager for the out-of-process runtime package instead.
+		constexpr char kRuntimePackage[] = "org.freedesktop.monado.openxr_runtime.out_of_process";
+		auto appInfo = getAppInfo(kRuntimePackage, application_context);
+		if (appInfo.isNull()) {
+			U_LOG_E("Could not find the runtime package %s to load class %s", kRuntimePackage, clazz_name);
+			return {};
+		}
+		return loadClassFromPackage(appInfo, application_context, clazz_name);
 	}
 
 	std::string runtimeApkPath = getRuntimeSourceDir() + "/base.apk";

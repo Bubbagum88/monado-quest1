@@ -542,6 +542,8 @@ static const char *instance_extensions_common[] = {
 };
 
 static const char *optional_instance_extensions[] = {
+    // Only a function loader slot uses it, no callback is created: not every driver (Quest 1 Adreno) has it.
+    VK_EXT_DEBUG_REPORT_EXTENSION_NAME,
 #ifdef VK_KHR_get_surface_capabilities2
     VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME,
 #endif
