@@ -1,0 +1,387 @@
+// Copyright 2026, Quest 1 Monado contributors
+// SPDX-License-Identifier: BSL-1.0
+/*!
+ * @file
+ * @brief  Quest 1 HMD: head pose from the pose daemon's shared memory, Meta's Quest 1 lens model.
+ *
+ * Lens numbers (CatmullRom10 knots, chromatic terms, panel size, lens offsets, FOV) are Meta's
+ * runtime defaults for the Quest 1, as documented in Quest1-SteamOS docs/quest1-lens.md (MIT).
+ * The per-unit display decenter from /persist is not applied yet.
+ *
+ * @ingroup drv_quest1
+ */
+
+#include "xrt/xrt_device.h"
+
+#include "os/os_time.h"
+
+#include "math/m_api.h"
+#include "math/m_mathinclude.h" // IWYU pragma: keep
+
+#include "util/u_debug.h"
+#include "util/u_device.h"
+#include "util/u_distortion_mesh.h"
+#include "util/u_logging.h"
+#include "util/u_misc.h"
+#include "util/u_time.h"
+#include "util/u_var.h"
+#include "util/u_visibility_mask.h"
+
+#include "quest1_interface.h"
+#include "quest1_track_shm.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#define Q1_PANEL_W 1440
+#define Q1_PANEL_H 1600
+#define Q1_REFRESH_HZ 72
+#define Q1_PANEL_W_M 0.0594f
+#define Q1_PANEL_H_M 0.0660f
+#define Q1_METERS_PER_TAN_ANGLE 0.0389f
+#define Q1_LENS_TO_SCREEN_X 0.002986f // panel centre - lens centre, mirrored per eye
+#define Q1_LENS_TO_SCREEN_Y -0.00272f
+
+//! The pose is dropped from "tracked" when the daemon has not updated for this long.
+#define Q1_STALE_NS (100 * U_TIME_1MS_IN_NS)
+//! Never extrapolate further than this from the daemon's sample.
+#define Q1_MAX_EXTRAPOLATE_NS (50 * U_TIME_1MS_IN_NS)
+
+DEBUG_GET_ONCE_LOG_OPTION(quest1_log, "QUEST1_LOG", U_LOGGING_INFO)
+DEBUG_GET_ONCE_OPTION(quest1_shm, "QUEST1_TRACK_SHM", Q1TRACK_SHM_PATH)
+
+struct quest1_hmd
+{
+	struct xrt_device base;
+	enum u_logging_level log_level;
+	const struct q1track_shm *shm; // read-only mapping of the daemon's file
+	size_t shm_size;
+};
+
+static inline struct quest1_hmd *
+quest1_hmd(struct xrt_device *xdev)
+{
+	return (struct quest1_hmd *)xdev;
+}
+
+#define Q1_INFO(h, ...) U_LOG_XDEV_IFL_I(&(h)->base, (h)->log_level, __VA_ARGS__)
+#define Q1_ERROR(h, ...) U_LOG_XDEV_IFL_E(&(h)->base, (h)->log_level, __VA_ARGS__)
+
+
+/*
+ *
+ * Shared memory.
+ *
+ */
+
+static const struct q1track_shm *
+map_shm(size_t *out_size)
+{
+	const char *path = debug_get_option_quest1_shm();
+	int fd = open(path, O_RDONLY | O_CLOEXEC);
+	if (fd < 0) {
+		return NULL;
+	}
+	struct stat st;
+	if (fstat(fd, &st) != 0 || (size_t)st.st_size < sizeof(struct q1track_shm)) {
+		close(fd);
+		return NULL;
+	}
+	void *p = mmap(NULL, sizeof(struct q1track_shm), PROT_READ, MAP_SHARED, fd, 0);
+	close(fd);
+	if (p == MAP_FAILED) {
+		return NULL;
+	}
+	const struct q1track_shm *shm = (const struct q1track_shm *)p;
+	if (shm->magic != Q1TRACK_MAGIC || shm->version != Q1TRACK_VERSION) {
+		munmap(p, sizeof(struct q1track_shm));
+		return NULL;
+	}
+	*out_size = sizeof(struct q1track_shm);
+	return shm;
+}
+
+//! Seqlock read of the head pose and the update time.
+static bool
+read_head(const struct q1track_shm *shm, struct q1track_pose *out_pose, int64_t *out_update_ns)
+{
+	for (int tries = 0; tries < 100; tries++) {
+		uint32_t s1 = __atomic_load_n(&shm->seq, __ATOMIC_ACQUIRE);
+		if (s1 & 1u) {
+			continue;
+		}
+		struct q1track_pose p = shm->head;
+		int64_t upd = shm->update_ns;
+		__atomic_thread_fence(__ATOMIC_ACQUIRE);
+		uint32_t s2 = __atomic_load_n(&shm->seq, __ATOMIC_RELAXED);
+		if (s1 == s2) {
+			*out_pose = p;
+			*out_update_ns = upd;
+			return true;
+		}
+	}
+	return false;
+}
+
+bool
+quest1_detect(void)
+{
+	size_t size;
+	const struct q1track_shm *shm = map_shm(&size);
+	if (shm == NULL) {
+		return false;
+	}
+	munmap((void *)shm, size);
+	return true;
+}
+
+
+/*
+ *
+ * Device functions.
+ *
+ */
+
+static void
+hmd_destroy(struct xrt_device *xdev)
+{
+	struct quest1_hmd *h = quest1_hmd(xdev);
+	u_var_remove_root(h);
+	if (h->shm != NULL) {
+		munmap((void *)h->shm, h->shm_size);
+	}
+	u_device_free(&h->base);
+}
+
+static xrt_result_t
+hmd_get_tracked_pose(struct xrt_device *xdev,
+                     enum xrt_input_name name,
+                     int64_t at_timestamp_ns,
+                     struct xrt_space_relation *out_relation)
+{
+	struct quest1_hmd *h = quest1_hmd(xdev);
+	if (name != XRT_INPUT_GENERIC_HEAD_POSE) {
+		U_LOG_XDEV_UNSUPPORTED_INPUT(&h->base, h->log_level, name);
+		return XRT_ERROR_INPUT_UNSUPPORTED;
+	}
+
+	struct xrt_space_relation rel = XRT_SPACE_RELATION_ZERO;
+	*out_relation = rel;
+
+	struct q1track_pose p;
+	int64_t update_ns;
+	if (!read_head(h->shm, &p, &update_ns) || !p.valid) {
+		return XRT_SUCCESS; // not tracked yet
+	}
+	int64_t now_ns = os_monotonic_get_ns();
+	if (now_ns - update_ns > Q1_STALE_NS) {
+		return XRT_SUCCESS; // the daemon stopped
+	}
+
+	// The daemon predicts to its own time; move on from there to the requested one.
+	int64_t dt_ns = at_timestamp_ns - p.predicted_ns;
+	if (dt_ns > Q1_MAX_EXTRAPOLATE_NS) {
+		dt_ns = Q1_MAX_EXTRAPOLATE_NS;
+	} else if (dt_ns < -Q1_MAX_EXTRAPOLATE_NS) {
+		dt_ns = -Q1_MAX_EXTRAPOLATE_NS;
+	}
+	float dt = (float)((double)dt_ns / (double)U_TIME_1S_IN_NS);
+
+	struct xrt_quat q = {p.orientation[0], p.orientation[1], p.orientation[2], p.orientation[3]};
+	struct xrt_vec3 av = {p.angular_velocity[0], p.angular_velocity[1], p.angular_velocity[2]};
+	struct xrt_vec3 lv = {p.linear_velocity[0], p.linear_velocity[1], p.linear_velocity[2]};
+	struct xrt_vec3 pos = {p.position[0], p.position[1], p.position[2]};
+
+	if (dt != 0.0f) {
+		struct xrt_quat q2;
+		math_quat_integrate_velocity(&q, &av, dt, &q2);
+		q = q2;
+		pos.x += lv.x * dt;
+		pos.y += lv.y * dt;
+		pos.z += lv.z * dt;
+	}
+	math_quat_normalize(&q);
+
+	rel.pose.orientation = q;
+	rel.pose.position = pos;
+	rel.angular_velocity = av;
+	rel.linear_velocity = lv;
+	if (p.status & (Q1TRACK_ORI_VALID | Q1TRACK_ORI_TRACKED)) {
+		rel.relation_flags |= XRT_SPACE_RELATION_ORIENTATION_VALID_BIT |
+		                      XRT_SPACE_RELATION_ORIENTATION_TRACKED_BIT |
+		                      XRT_SPACE_RELATION_ANGULAR_VELOCITY_VALID_BIT;
+	}
+	if (p.status & (Q1TRACK_POS_VALID | Q1TRACK_POS_TRACKED)) {
+		rel.relation_flags |= XRT_SPACE_RELATION_POSITION_VALID_BIT | XRT_SPACE_RELATION_POSITION_TRACKED_BIT |
+		                      XRT_SPACE_RELATION_LINEAR_VELOCITY_VALID_BIT;
+	}
+	*out_relation = rel;
+	return XRT_SUCCESS;
+}
+
+static xrt_result_t
+hmd_get_visibility_mask(struct xrt_device *xdev,
+                        enum xrt_visibility_mask_type type,
+                        uint32_t view_index,
+                        struct xrt_visibility_mask **out_mask)
+{
+	struct xrt_fov fov = xdev->hmd->distortion.fov[view_index];
+	u_visibility_mask_get_default(type, &fov, out_mask);
+	return XRT_SUCCESS;
+}
+
+
+/*
+ *
+ * Lens distortion: Meta's Quest 1 defaults (Oculus SDK LensConfig, CatmullRom10).
+ *
+ */
+
+static const float q1_k[11] = {1.0f,    1.0374f, 1.0810f, 1.1330f, 1.1970f, 1.2754f,
+                               1.3771f, 1.5133f, 1.7018f, 1.9732f, 2.3000f};
+
+//! Scale from screen radius squared to tan-angle (MaxR = 1), as the runtime evaluates it.
+static float
+q1_catmull_rom10(float rsq)
+{
+	const float *K = q1_k;
+	float f = 10.0f * rsq;
+	int k = (int)floorf(f);
+	k = k < 0 ? 0 : (k > 10 ? 10 : k);
+	float t = f - (float)k;
+	float p0, m0, p1, m1;
+	if (k == 0) {
+		p0 = 1.0f;
+		m0 = K[1] - K[0];
+		p1 = K[1];
+		m1 = 0.5f * (K[2] - K[0]);
+	} else if (k < 9) {
+		p0 = K[k];
+		m0 = 0.5f * (K[k + 1] - K[k - 1]);
+		p1 = K[k + 1];
+		m1 = 0.5f * (K[k + 2] - K[k]);
+	} else if (k == 9) {
+		p0 = K[9];
+		m0 = 0.5f * (K[10] - K[8]);
+		p1 = K[10];
+		m1 = K[10] - K[9];
+	} else {
+		p0 = K[10];
+		m0 = K[10] - K[9];
+		p1 = p0 + m0;
+		m1 = m0;
+	}
+	float omt = 1.0f - t;
+	return (p0 * (1.0f + 2.0f * t) + m0 * t) * omt * omt + (p1 * (1.0f + 2.0f * omt) - m1 * omt) * t * t;
+}
+
+static xrt_result_t
+hmd_compute_distortion(struct xrt_device *xdev, uint32_t view, float u, float v, struct xrt_uv_triplet *out)
+{
+	const struct xrt_fov *fov = &xdev->hmd->distortion.fov[view];
+
+	// Point on this eye's panel relative to the lens centre, y up, in tan units at the centre.
+	float sx = view == 0 ? -1.0f : 1.0f;
+	float x = ((u - 0.5f) * Q1_PANEL_W_M + sx * Q1_LENS_TO_SCREEN_X) / Q1_METERS_PER_TAN_ANGLE;
+	float y = ((0.5f - v) * Q1_PANEL_H_M + Q1_LENS_TO_SCREEN_Y) / Q1_METERS_PER_TAN_ANGLE;
+	float rsq = x * x + y * y;
+	float s = q1_catmull_rom10(rsq);
+
+	float tl = tanf(fov->angle_left), tr = tanf(fov->angle_right);
+	float tu = tanf(fov->angle_up), td = tanf(fov->angle_down);
+	const float chroma[3] = {0.996f - 0.007f * rsq, 1.0f, 1.006f + 0.020f * rsq};
+	struct xrt_vec2 *uv[3] = {&out->r, &out->g, &out->b};
+	for (int c = 0; c < 3; c++) {
+		float tx = x * s * chroma[c], ty = y * s * chroma[c];
+		uv[c]->x = (tx - tl) / (tr - tl);
+		uv[c]->y = (tu - ty) / (tu - td);
+	}
+	return XRT_SUCCESS;
+}
+
+static void
+setup_display(struct quest1_hmd *h)
+{
+	struct xrt_hmd_parts *hmd = h->base.hmd;
+
+	// One 2880x1600 screen. On LineageOS SurfaceFlinger rotates it (ORIENTATION_180 in the device
+	// tree), so the framebuffer is upright: left eye in the left half, no view rotation.
+	hmd->screens[0].w_pixels = 2 * Q1_PANEL_W;
+	hmd->screens[0].h_pixels = Q1_PANEL_H;
+	hmd->screens[0].nominal_frame_interval_ns = U_TIME_1S_IN_NS / Q1_REFRESH_HZ;
+	hmd->view_count = 2;
+
+	// Meta's runtime: up 47, down 53, outer 52, inner 42 degrees.
+	const struct xrt_fov fov_left = {.angle_left = DEG_TO_RAD(-52.0),
+	                                 .angle_right = DEG_TO_RAD(42.0),
+	                                 .angle_up = DEG_TO_RAD(47.0),
+	                                 .angle_down = DEG_TO_RAD(-53.0)};
+	for (int e = 0; e < 2; e++) {
+		hmd->distortion.fov[e] = fov_left;
+		if (e == 1) { // mirror for the right eye
+			hmd->distortion.fov[e].angle_left = -fov_left.angle_right;
+			hmd->distortion.fov[e].angle_right = -fov_left.angle_left;
+		}
+		hmd->views[e].display.w_pixels = Q1_PANEL_W;
+		hmd->views[e].display.h_pixels = Q1_PANEL_H;
+		hmd->views[e].viewport.x_pixels = e == 0 ? 0 : Q1_PANEL_W;
+		hmd->views[e].viewport.y_pixels = 0;
+		hmd->views[e].viewport.w_pixels = Q1_PANEL_W;
+		hmd->views[e].viewport.h_pixels = Q1_PANEL_H;
+		hmd->views[e].rot = u_device_rotation_ident;
+	}
+
+	size_t idx = 0;
+	hmd->blend_modes[idx++] = XRT_BLEND_MODE_OPAQUE;
+	hmd->blend_mode_count = idx;
+
+	hmd->distortion.models = XRT_DISTORTION_MODEL_COMPUTE;
+	hmd->distortion.preferred = XRT_DISTORTION_MODEL_COMPUTE;
+	h->base.compute_distortion = hmd_compute_distortion;
+	u_distortion_mesh_fill_in_compute(&h->base);
+}
+
+struct xrt_device *
+quest1_hmd_create(void)
+{
+	enum u_device_alloc_flags flags = (enum u_device_alloc_flags)(U_DEVICE_ALLOC_HMD | U_DEVICE_ALLOC_TRACKING_NONE);
+	struct quest1_hmd *h = U_DEVICE_ALLOCATE(struct quest1_hmd, flags, 1, 0);
+	h->log_level = debug_get_log_option_quest1_log();
+
+	h->shm = map_shm(&h->shm_size);
+	if (h->shm == NULL) {
+		Q1_ERROR(h, "cannot map the pose daemon's shared memory (%s): is the daemon running?",
+		         debug_get_option_quest1_shm());
+		u_device_free(&h->base);
+		return NULL;
+	}
+
+	h->base.update_inputs = u_device_noop_update_inputs;
+	h->base.get_tracked_pose = hmd_get_tracked_pose;
+	h->base.get_view_poses = u_device_get_view_poses;
+	h->base.get_visibility_mask = hmd_get_visibility_mask;
+	h->base.destroy = hmd_destroy;
+	h->base.name = XRT_DEVICE_GENERIC_HMD;
+	h->base.device_type = XRT_DEVICE_TYPE_HMD;
+	h->base.inputs[0].name = XRT_INPUT_GENERIC_HEAD_POSE;
+	h->base.supported.orientation_tracking = true;
+	h->base.supported.position_tracking = true;
+	snprintf(h->base.str, XRT_DEVICE_NAME_LEN, "Oculus Quest");
+	snprintf(h->base.serial, XRT_DEVICE_NAME_LEN, "quest1-hmd");
+	h->base.tracking_origin->type = XRT_TRACKING_TYPE_OTHER;
+	snprintf(h->base.tracking_origin->name, XRT_TRACKING_NAME_LEN, "Quest 1 (Meta tracking)");
+
+	setup_display(h);
+
+	u_var_add_root(h, "Quest 1 HMD", true);
+	u_var_add_log_level(h, &h->log_level, "log_level");
+
+	Q1_INFO(h, "head pose from %s", debug_get_option_quest1_shm());
+	return &h->base;
+}
