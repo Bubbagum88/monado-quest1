@@ -47,6 +47,8 @@ struct oxr_rebinding_profile
 	//! Target interaction profile path.
 	XrPath target_profile_path;
 
+	//! Storage for the target paths of all bindings.
+	XrPath *binding_target_paths;
 	//! Source-to-target binding path mappings.
 	struct oxr_rebinding *bindings;
 	size_t binding_count;
