@@ -20,6 +20,7 @@
 #include "../path/oxr_path_store.h"
 
 #include <assert.h>
+#include <stdint.h>
 #include <string.h>
 #include <stdlib.h>
 
@@ -150,6 +151,7 @@ binding_profile_fini(struct oxr_binding_profile *profile)
 static void
 rebinding_profile_fini(struct oxr_rebinding_profile *profile)
 {
+	free(profile->binding_target_paths);
 	free(profile->bindings);
 	U_ZERO(profile);
 }
@@ -389,10 +391,31 @@ rebinding_profile_init(struct oxr_logger *log,
 		return oxr_error(log, XR_ERROR_RUNTIME_FAILURE, "Failed to allocate rebindings");
 	}
 
+	size_t target_path_count = 0;
+	for (size_t i = 0; i < profile->binding_count; i++) {
+		size_t binding_target_count = templ->bindings[i].target_count;
+		if (binding_target_count > SIZE_MAX - target_path_count) {
+			return oxr_error(log, XR_ERROR_RUNTIME_FAILURE, "Too many rebinding target paths");
+		}
+		target_path_count += binding_target_count;
+	}
+
+	profile->binding_target_paths = U_TYPED_ARRAY_CALLOC(XrPath, target_path_count);
+	if (profile->binding_target_paths == NULL && target_path_count > 0) {
+		return oxr_error(log, XR_ERROR_RUNTIME_FAILURE, "Failed to allocate rebinding target paths");
+	}
+
+	size_t target_path_offset = 0;
 	for (size_t i = 0; i < profile->binding_count; i++) {
 		const struct oxr_rebinding_binding_template *binding = &templ->bindings[i];
 		MAKE_PATH(binding->source_path, &profile->bindings[i].source_path);
-		MAKE_PATH(binding->target_path, &profile->bindings[i].target_path);
+		profile->bindings[i].target_count = binding->target_count;
+		profile->bindings[i].target_paths =
+		    binding->target_count > 0 ? &profile->binding_target_paths[target_path_offset] : NULL;
+		for (size_t j = 0; j < binding->target_count; j++) {
+			MAKE_PATH(binding->target_paths[j], &profile->bindings[i].target_paths[j]);
+		}
+		target_path_offset += binding->target_count;
 	}
 
 	return XR_SUCCESS;
