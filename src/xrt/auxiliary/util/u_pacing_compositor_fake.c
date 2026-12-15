@@ -7,6 +7,8 @@
  * @ingroup aux_util
  */
 
+#include "xrt/xrt_config_drivers.h"
+#include "xrt/xrt_config_os.h"
 #include "os/os_time.h"
 
 #include "util/u_var.h"
@@ -22,6 +24,10 @@
 #include <stdio.h>
 #include <assert.h>
 #include <math.h>
+#include <stdlib.h>
+#if defined(XRT_OS_ANDROID) && defined(XRT_BUILD_DRIVER_QUEST1)
+#include <sys/system_properties.h>
+#endif
 
 DEBUG_GET_ONCE_LOG_OPTION(log_level_fake, "U_PACING_COMPOSITOR_FAKE_LOG", U_LOGGING_INFO)
 
@@ -38,7 +44,26 @@ DEBUG_GET_ONCE_LOG_OPTION(log_level_fake, "U_PACING_COMPOSITOR_FAKE_LOG", U_LOGG
  *
  */
 
+#if defined(XRT_OS_ANDROID) && defined(XRT_BUILD_DRIVER_QUEST1)
+/*
+ * Quest 1 / Lineage: with the 3-image FIFO swapchain a presented frame reaches the panel up to about two vsyncs
+ * later than the 4 ms the pacer assumes, so the head pose was predicted for too early a time and the view lagged
+ * ("slightly delayed", isaac 2026-12-15). Android can not set environment variables for the service, so the offset
+ * is also read from the system property debug.monado.display_offset_ms (setprop, then restart the service).
+ */
+#define Q1_DEFAULT_PRESENT_TO_DISPLAY_OFFSET_MS 18.0f
+static float
+debug_get_float_option_present_to_display_offset_ms(void)
+{
+	char value[PROP_VALUE_MAX] = {0};
+	if (__system_property_get("debug.monado.display_offset_ms", value) > 0) {
+		return strtof(value, NULL);
+	}
+	return Q1_DEFAULT_PRESENT_TO_DISPLAY_OFFSET_MS;
+}
+#else
 DEBUG_GET_ONCE_FLOAT_OPTION(present_to_display_offset_ms, "U_PACING_COMP_PRESENT_TO_DISPLAY_OFFSET_MS", 4.0f)
+#endif
 DEBUG_GET_ONCE_FLOAT_OPTION(min_comp_time_ms, "U_PACING_COMP_MIN_TIME_MS", 3.0f)
 DEBUG_GET_ONCE_FLOAT_OPTION(comp_time_fraction_percent, "U_PACING_COMP_TIME_FRACTION_PERCENT", 20.0f)
 DEBUG_GET_ONCE_BOOL_OPTION(live_stats, "U_PACING_LIVE_STATS", false)
@@ -489,6 +514,7 @@ u_pc_fake_create(int64_t estimated_frame_period_ns, int64_t now_ns, struct u_pac
 
 	// An arbitrary guess, that happens to be based on Index.
 	float present_to_display_offset_ms = debug_get_float_option_present_to_display_offset_ms();
+	UPC_LOG_I("Present to display offset: %.1f ms", (double)present_to_display_offset_ms);
 
 	// Present to display offset, aka vblank to pixel turning into photons.
 	ft->present_to_display_offset_ms = (struct u_var_draggable_f32){

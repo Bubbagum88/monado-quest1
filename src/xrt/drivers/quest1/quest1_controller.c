@@ -89,6 +89,8 @@ struct quest1_ctrl
 	int slot; // 0 left, 1 right
 	uint32_t last_buttons;
 	bool had_pose;
+	uint32_t n_update, n_pose, n_pose_ok; // call counters, logged once a second
+	int64_t last_diag_ns;
 	struct q1track_haptics *haptic; // NULL until the daemon's file can be opened
 };
 
@@ -133,6 +135,23 @@ ctrl_destroy(struct xrt_device *xdev)
 	u_device_free(&c->base);
 }
 
+//! One line a second: is Monado calling us, what does the daemon publish, how old is it.
+static void
+ctrl_diag(struct quest1_ctrl *c, const struct q1track_controller *s, bool ok, int64_t upd, int64_t now)
+{
+	if (now - c->last_diag_ns < U_TIME_1S_IN_NS) {
+		return;
+	}
+	c->last_diag_ns = now;
+	U_LOG_XDEV_IFL_I(&c->base, c->log_level,
+	                 "diag: update_inputs %u pose_calls %u (with pose %u) | shm ok=%d id=%016llx conn=%u buttons=0x%05x "
+	                 "trig=%.2f grip=%.2f stick=%.2f,%.2f pose.valid=%u age=%lld ms",
+	                 c->n_update, c->n_pose, c->n_pose_ok, ok, (unsigned long long)s->id, s->connected,
+	                 (unsigned)s->buttons, s->trigger, s->grip, s->stick_x, s->stick_y, s->pose.valid,
+	                 (long long)((now - upd) / U_TIME_1MS_IN_NS));
+	c->n_update = c->n_pose = c->n_pose_ok = 0;
+}
+
 static xrt_result_t
 ctrl_update_inputs(struct xrt_device *xdev)
 {
@@ -140,6 +159,8 @@ ctrl_update_inputs(struct xrt_device *xdev)
 	struct q1track_controller s;
 	int64_t upd;
 	bool ok = read_ctrl(c->shm, c->slot, &s, &upd);
+	c->n_update++;
+	ctrl_diag(c, &s, ok, upd, os_monotonic_get_ns());
 	bool live = ok && s.connected && os_monotonic_get_ns() - upd <= Q1_STALE_NS;
 	if (!live) {
 		memset(&s, 0, sizeof(s));
@@ -197,9 +218,13 @@ ctrl_get_tracked_pose(struct xrt_device *xdev,
 
 	struct q1track_controller s;
 	int64_t upd;
-	if (!read_ctrl(c->shm, c->slot, &s, &upd) || !s.pose.valid || !s.connected) {
+	c->n_pose++;
+	bool ok = read_ctrl(c->shm, c->slot, &s, &upd);
+	ctrl_diag(c, &s, ok, upd, os_monotonic_get_ns());
+	if (!ok || !s.pose.valid || !s.connected) {
 		return XRT_SUCCESS;
 	}
+	c->n_pose_ok++;
 	if (os_monotonic_get_ns() - upd > Q1_STALE_NS) {
 		return XRT_SUCCESS;
 	}

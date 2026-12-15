@@ -193,6 +193,16 @@ hmd_get_tracked_pose(struct xrt_device *xdev,
 
 	// The daemon predicts to its own time; move on from there to the requested one.
 	int64_t dt_ns = at_timestamp_ns - p.predicted_ns;
+	{
+		// Once a second: how old the sample is, and how far ahead the app asks for the pose (latency diagnostics).
+		static int64_t last_diag_ns;
+		if (now_ns - last_diag_ns > U_TIME_1S_IN_NS) {
+			last_diag_ns = now_ns;
+			Q1_INFO(h, "diag: daemon update age %.2f ms, requested time %+.2f ms from now, from daemon prediction %+.2f ms",
+			        (double)(now_ns - update_ns) / 1e6, (double)(at_timestamp_ns - now_ns) / 1e6,
+			        (double)dt_ns / 1e6);
+		}
+	}
 	if (dt_ns > Q1_MAX_EXTRAPOLATE_NS) {
 		dt_ns = Q1_MAX_EXTRAPOLATE_NS;
 	} else if (dt_ns < -Q1_MAX_EXTRAPOLATE_NS) {

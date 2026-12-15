@@ -1,0 +1,5 @@
+drop12 = drop11 + diagnostics + pose-prediction latency tuning. q1posed unchanged (drop9's, eccd33bb). Same key: adb install -r. Three files together, gzip'd, sha256 of uncompressed.
+- Controller diagnostics: once a second per hand, tag quest1: "diag: update_inputs N pose_calls N (with pose N) | shm ok= id= conn= buttons= trig= grip= stick= pose.valid= age= ms".
+  N update_inputs = 0 means the OpenXR client never syncs actions for this device; buttons stay 0 with update_inputs > 0 means the daemon publishes no button data.
+- Head diagnostics once a second: "diag: daemon update age X ms, requested time +Y ms from now, from daemon prediction +Z ms".
+- Latency: the pacer's present-to-display offset is 18 ms on the Quest 1 (was 4): a 3-image FIFO queue shows a frame about 1-2 vsyncs later than the pacer assumed, so the pose was predicted too early. Tune without a build: `setprop debug.monado.display_offset_ms 12` (any value; 4 = old behaviour), then restart the Monado service. The log prints "Present to display offset: X ms".
