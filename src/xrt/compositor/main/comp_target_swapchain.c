@@ -1101,6 +1101,35 @@ comp_target_swapchain_present(struct comp_target *ct,
 	VkResult ret = vk->vkQueuePresentKHR(present_queue->queue, &present_info);
 	vk_queue_unlock(present_queue);
 
+	{
+		// Frame counter: once a second, present rate and how many intervals were longer than 1.5 refreshes.
+		static int64_t last_present_ns, window_start_ns, worst_ns;
+		static uint32_t frames, slipped;
+		int64_t now = os_monotonic_get_ns();
+		if (last_present_ns != 0) {
+			int64_t d = now - last_present_ns;
+			if (d > 20 * U_TIME_1MS_IN_NS) {
+				slipped++;
+			}
+			if (d > worst_ns) {
+				worst_ns = d;
+			}
+		}
+		last_present_ns = now;
+		frames++;
+		if (window_start_ns == 0) {
+			window_start_ns = now;
+		}
+		if (now - window_start_ns >= U_TIME_1S_IN_NS) {
+			COMP_INFO(cts->base.c, "FPS: %.1f presents/s, %u slipped (>20 ms), worst interval %.1f ms",
+			          (double)frames * 1e9 / (double)(now - window_start_ns), slipped,
+			          (double)worst_ns / 1e6);
+			frames = 0;
+			slipped = 0;
+			worst_ns = 0;
+			window_start_ns = now;
+		}
+	}
 
 #ifdef VK_EXT_display_control
 	if (cts->vblank.thread_running) {

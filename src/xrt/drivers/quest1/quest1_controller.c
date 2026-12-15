@@ -230,7 +230,15 @@ ctrl_get_tracked_pose(struct xrt_device *xdev,
 	c->n_pose++;
 	bool ok = read_ctrl(c->shm, c->slot, &s, &upd);
 	ctrl_diag(c, &s, ok, upd, os_monotonic_get_ns());
+	// Short tracking dropouts (fast swings lose the optical fix) keep the last pose for 200 ms, so a grabbed
+	// panel is not let go. Beyond that the controller reports "not tracked" as before.
+	static struct xrt_space_relation held[2];
+	static int64_t held_ns[2];
 	if (!ok || !s.pose.valid || !s.connected) {
+		int64_t now = os_monotonic_get_ns();
+		if (held_ns[c->slot & 1] != 0 && now - held_ns[c->slot & 1] <= 200 * U_TIME_1MS_IN_NS) {
+			*out_relation = held[c->slot & 1];
+		}
 		return XRT_SUCCESS;
 	}
 	if (c->slot == 1) {
@@ -285,6 +293,8 @@ ctrl_get_tracked_pose(struct xrt_device *xdev,
 		                      XRT_SPACE_RELATION_LINEAR_VELOCITY_VALID_BIT;
 	}
 	quest1_recenter_apply(&rel);
+	held[c->slot & 1] = rel;
+	held_ns[c->slot & 1] = os_monotonic_get_ns();
 	*out_relation = rel;
 	return XRT_SUCCESS;
 }
