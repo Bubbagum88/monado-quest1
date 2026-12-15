@@ -48,7 +48,18 @@ class MonadoService : Service(), Watchdog.ShutdownListener {
         // start the service so it could be foregrounded
         val intent = Intent(this, javaClass)
         intent.action = BuildConfig.SERVICE_ACTION
-        startService(intent)
+        // startService() throws IllegalStateException when the app counts as idle/background (for
+        // example with the screen off), which killed the service before it could start: this service
+        // foregrounds itself in handleStart(), so ask for it to be started as a foreground service.
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(intent)
+            } else {
+                startService(intent)
+            }
+        } catch (e: IllegalStateException) {
+            Log.e(TAG, "Could not start the service itself, staying a bound service: " + e)
+        }
     }
 
     override fun onDestroy() {

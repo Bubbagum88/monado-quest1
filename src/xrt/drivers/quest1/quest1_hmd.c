@@ -86,10 +86,12 @@ map_shm(size_t *out_size)
 	const char *path = debug_get_option_quest1_shm();
 	int fd = open(path, O_RDONLY | O_CLOEXEC);
 	if (fd < 0) {
+		U_LOG_I("quest1: cannot open %s: %s", path, strerror(errno));
 		return NULL;
 	}
 	struct stat st;
 	if (fstat(fd, &st) != 0 || (size_t)st.st_size < sizeof(struct q1track_shm)) {
+		U_LOG_I("quest1: %s is %lld bytes, want %zu", path, (long long)st.st_size, sizeof(struct q1track_shm));
 		close(fd);
 		return NULL;
 	}
@@ -100,6 +102,8 @@ map_shm(size_t *out_size)
 	}
 	const struct q1track_shm *shm = (const struct q1track_shm *)p;
 	if (shm->magic != Q1TRACK_MAGIC || shm->version != Q1TRACK_VERSION) {
+		U_LOG_I("quest1: %s has magic %08x version %u, want %08x / %u", path, (unsigned)shm->magic,
+		        (unsigned)shm->version, (unsigned)Q1TRACK_MAGIC, (unsigned)Q1TRACK_VERSION);
 		munmap(p, sizeof(struct q1track_shm));
 		return NULL;
 	}

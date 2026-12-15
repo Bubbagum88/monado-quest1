@@ -542,6 +542,8 @@ static const char *instance_extensions_common[] = {
 };
 
 static const char *optional_instance_extensions[] = {
+    // Only a function loader slot uses it, no callback is created: not every driver (Quest 1 Adreno) has it.
+    VK_EXT_DEBUG_REPORT_EXTENSION_NAME,
 #ifdef VK_KHR_get_surface_capabilities2
     VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME,
 #endif
@@ -554,7 +556,8 @@ static const char *optional_instance_extensions[] = {
 #ifdef VK_EXT_display_surface_counter
     VK_EXT_DISPLAY_SURFACE_COUNTER_EXTENSION_NAME,
 #endif
-#if defined VK_EXT_debug_utils && !defined NDEBUG
+// Not on Android: the Quest 1 Adreno driver lists it but vkCreateInstance rejects it (EXTENSION_NOT_PRESENT).
+#if defined VK_EXT_debug_utils && !defined NDEBUG && !defined(XRT_OS_ANDROID)
     VK_EXT_DEBUG_UTILS_EXTENSION_NAME,
 #endif
 };

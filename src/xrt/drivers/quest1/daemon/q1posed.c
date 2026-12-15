@@ -122,6 +122,7 @@ open_shm(void)
 	if (slash && slash != dir) {
 		*slash = 0;
 		mkdir(dir, 0755);
+		chmod(dir, 0755); // init gives services umask 077: the app uid must be able to open the file
 	}
 	int fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
 	if (fd < 0 || ftruncate(fd, sizeof(struct q1track_shm)) != 0) {
