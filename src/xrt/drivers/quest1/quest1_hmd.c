@@ -28,6 +28,8 @@
 #include "util/u_visibility_mask.h"
 
 #include "quest1_interface.h"
+#include <sys/system_properties.h>
+#include <stdlib.h>
 #include "quest1_track_shm.h"
 
 #include <errno.h>
@@ -136,6 +138,104 @@ read_head(const struct q1track_shm *shm, struct q1track_pose *out_pose, int64_t 
 	return false;
 }
 
+
+/*
+ *
+ * Recenter.
+ *
+ */
+
+static struct
+{
+	struct xrt_quat q;   // rotation applied to every pose (about +Y)
+	struct xrt_vec3 p0;  // position that becomes the origin (x, z only)
+	bool active;
+} g_recenter = {{0, 0, 0, 1}, {0, 0, 0}, false};
+
+static struct xrt_quat
+quat_mul(struct xrt_quat a, struct xrt_quat b)
+{
+	return (struct xrt_quat){
+	    a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+	    a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+	    a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
+	    a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z,
+	};
+}
+
+static struct xrt_vec3
+quat_rot(struct xrt_quat q, struct xrt_vec3 v)
+{
+	struct xrt_quat qv = {v.x, v.y, v.z, 0.0f};
+	struct xrt_quat qc = {-q.x, -q.y, -q.z, q.w};
+	struct xrt_quat r = quat_mul(quat_mul(q, qv), qc);
+	return (struct xrt_vec3){r.x, r.y, r.z};
+}
+
+void
+quest1_recenter_now(const struct q1track_shm *shm)
+{
+	struct q1track_pose p;
+	int64_t upd;
+	if (!read_head(shm, &p, &upd) || !p.valid) {
+		return;
+	}
+	struct xrt_quat q = {p.orientation[0], p.orientation[1], p.orientation[2], p.orientation[3]};
+	struct xrt_vec3 fwd = quat_rot(q, (struct xrt_vec3){0.0f, 0.0f, -1.0f});
+	if (fwd.x * fwd.x + fwd.z * fwd.z < 0.01f) {
+		return; // looking straight up or down: no heading
+	}
+	float yaw = atan2f(-fwd.x, -fwd.z); // heading, 0 when looking along -Z
+	// R = rotation about +Y by -yaw: turns the current heading back to -Z.
+	g_recenter.q = (struct xrt_quat){0.0f, sinf(-yaw / 2.0f), 0.0f, cosf(-yaw / 2.0f)};
+	g_recenter.p0 = (struct xrt_vec3){p.position[0], 0.0f, p.position[2]};
+	g_recenter.active = true;
+	U_LOG_I("quest1: recentered at heading %.1f deg, position (%.2f, %.2f)", (double)(yaw * 180.0f / (float)M_PI),
+	        (double)p.position[0], (double)p.position[2]);
+}
+
+void
+quest1_recenter_apply(struct xrt_space_relation *rel)
+{
+	// libossdk's origin is the head at startup, with no floor: lift everything by an eye height so
+	// STAGE (and the app's floor) sits below the user. Property debug.monado.eye_height_m overrides 1.6 m.
+	static float eye = -1.0f;
+	if (eye < 0.0f) {
+		char val[PROP_VALUE_MAX] = {0};
+		eye = __system_property_get("debug.monado.eye_height_m", val) > 0 ? (float)atof(val) : 1.6f;
+		U_LOG_I("quest1: eye height %.2f m above STAGE", (double)eye);
+	}
+	if (!g_recenter.active) {
+		rel->pose.position.y += eye;
+		return;
+	}
+	struct xrt_vec3 d = {rel->pose.position.x - g_recenter.p0.x, rel->pose.position.y,
+	                     rel->pose.position.z - g_recenter.p0.z};
+	rel->pose.position = quat_rot(g_recenter.q, d);
+	rel->pose.position.y += eye;
+	rel->pose.orientation = quat_mul(g_recenter.q, rel->pose.orientation);
+	rel->linear_velocity = quat_rot(g_recenter.q, rel->linear_velocity);
+	rel->angular_velocity = quat_rot(g_recenter.q, rel->angular_velocity);
+}
+
+void
+quest1_recenter_poll(const struct q1track_shm *shm, uint32_t right_buttons, int64_t now_ns)
+{
+	static int64_t down_since_ns;
+	static bool fired;
+	if (!(right_buttons & 0x2u)) {
+		down_since_ns = 0;
+		fired = false;
+		return;
+	}
+	if (down_since_ns == 0) {
+		down_since_ns = now_ns;
+	} else if (!fired && now_ns - down_since_ns > U_TIME_1S_IN_NS) {
+		fired = true;
+		quest1_recenter_now(shm);
+	}
+}
+
 bool
 quest1_detect(void)
 {
@@ -238,6 +338,7 @@ hmd_get_tracked_pose(struct xrt_device *xdev,
 		rel.relation_flags |= XRT_SPACE_RELATION_POSITION_VALID_BIT | XRT_SPACE_RELATION_POSITION_TRACKED_BIT |
 		                      XRT_SPACE_RELATION_LINEAR_VELOCITY_VALID_BIT;
 	}
+	quest1_recenter_apply(&rel);
 	*out_relation = rel;
 	return XRT_SUCCESS;
 }

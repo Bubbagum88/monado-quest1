@@ -152,6 +152,12 @@ ctrl_diag(struct quest1_ctrl *c, const struct q1track_controller *s, bool ok, in
 	c->n_update = c->n_pose = c->n_pose_ok = 0;
 }
 
+static inline bool
+live_pre(const struct q1track_controller *s, bool ok)
+{
+	return ok && s->connected;
+}
+
 static xrt_result_t
 ctrl_update_inputs(struct xrt_device *xdev)
 {
@@ -160,6 +166,9 @@ ctrl_update_inputs(struct xrt_device *xdev)
 	int64_t upd;
 	bool ok = read_ctrl(c->shm, c->slot, &s, &upd);
 	c->n_update++;
+	if (c->slot == 1 && live_pre(&s, ok)) {
+		quest1_recenter_poll(c->shm, s.buttons, os_monotonic_get_ns());
+	}
 	ctrl_diag(c, &s, ok, upd, os_monotonic_get_ns());
 	bool live = ok && s.connected && os_monotonic_get_ns() - upd <= Q1_STALE_NS;
 	if (!live) {
@@ -224,6 +233,9 @@ ctrl_get_tracked_pose(struct xrt_device *xdev,
 	if (!ok || !s.pose.valid || !s.connected) {
 		return XRT_SUCCESS;
 	}
+	if (c->slot == 1) {
+		quest1_recenter_poll(c->shm, s.buttons, os_monotonic_get_ns());
+	}
 	c->n_pose_ok++;
 	if (os_monotonic_get_ns() - upd > Q1_STALE_NS) {
 		return XRT_SUCCESS;
@@ -272,6 +284,7 @@ ctrl_get_tracked_pose(struct xrt_device *xdev,
 		rel.relation_flags |= XRT_SPACE_RELATION_POSITION_VALID_BIT | XRT_SPACE_RELATION_POSITION_TRACKED_BIT |
 		                      XRT_SPACE_RELATION_LINEAR_VELOCITY_VALID_BIT;
 	}
+	quest1_recenter_apply(&rel);
 	*out_relation = rel;
 	return XRT_SUCCESS;
 }
