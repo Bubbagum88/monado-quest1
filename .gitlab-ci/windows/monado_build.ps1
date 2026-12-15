@@ -50,6 +50,10 @@ Write-Output "installPath: $installPath"
 # We have to clear this because some characters in a commit message may confuse cmd/Enter-VsDevShell.
 $env:CI_COMMIT_DESCRIPTION = ""
 $env:CI_COMMIT_MESSAGE = ""
+$env:CI_COMMIT_TITLE = ""
+# MR text (e.g. URLs with '[' or '?') breaks Enter-VsDevShell too.
+$env:CI_MERGE_REQUEST_TITLE = ""
+$env:CI_MERGE_REQUEST_DESCRIPTION = ""
 
 Import-Module (Join-Path $installPath "Common7\Tools\Microsoft.VisualStudio.DevShell.dll")
 Enter-VsDevShell -VsInstallPath $installPath -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -no_logo -host_arch=amd64'

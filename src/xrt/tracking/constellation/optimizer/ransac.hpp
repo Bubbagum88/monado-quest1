@@ -24,8 +24,7 @@ bool
 ransacPose(bool deterministic,
            const camera_model &dist,
            const std::vector<t_blob *> &data_points_2d_f32,
-           const std::vector<Eigen::Vector3f> &data_points_3d_f32,
-           const std::vector<Eigen::Vector3f> &data_points_3d_normals_f32,
+           const std::vector<t_constellation_led_point> &data_points_3d,
            std::vector<size_t> &inlier_indices,
            xrt_pose &out_pose);
 

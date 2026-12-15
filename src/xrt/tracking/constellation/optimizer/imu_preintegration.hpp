@@ -17,6 +17,8 @@
 #include "math/m_quatexpmap.hpp"
 #include "math/m_quatexpmap_bigceres.hpp"
 
+#include "constellation/t_constellation_tracker.h"
+
 #include <Eigen/Core>
 #include <Eigen/Geometry>
 
@@ -582,5 +584,46 @@ typedef ceres::AutoDiffCostFunction<ImuBiasAnchorCostFunctor,                //
                                     ImuBiasAnchorCostFunctor::kNumResiduals, //
                                     ImuBias<double>::kNumParameters>         // bias
     ImuBiasAnchorCostFunction;
+
+/*!
+ * IMU extrinsics anchor cost functor, a standing prior holding the IMU->Model orientation near identity.
+ *
+ * Must not be added at all when the anchor is disabled, ie. `imu_orientation_anchor_rad` is 0.
+ */
+struct ImuExtrinsicsAnchorCostFunctor
+{
+	static constexpr int kNumResiduals = 3;
+
+	t_constellation_tracker_device_fusion_params params;
+	Quaternion<double> anchor;
+
+	template <typename T>
+	bool
+	operator()(const T *const bias_parameters, //
+	           T *residuals) const             //
+	{
+		const ImuExtrinsics<T> extrinsics{
+		    Map<const Vector<T, ImuExtrinsics<T>::kNumParameters>>(bias_parameters),
+		};
+
+		assert(params.imu_orientation_anchor_rad > 0);
+
+		Map<Vector3<T>> residual(residuals);
+
+		Quaternion<T> Q_model_imu = extrinsics.Q_model_imu;
+		if (Q_model_imu.w() < T(0)) {
+			Q_model_imu.coeffs() = -Q_model_imu.coeffs();
+		}
+
+		residual = quat_ln_so3(Q_model_imu) / T(params.imu_orientation_anchor_rad);
+
+		return true;
+	}
+};
+
+typedef ceres::AutoDiffCostFunction<ImuExtrinsicsAnchorCostFunctor,                //
+                                    ImuExtrinsicsAnchorCostFunctor::kNumResiduals, //
+                                    ImuExtrinsics<double>::kNumParameters>         // bias
+    ImuExtrinsicsAnchorCostFunction;
 
 }; // namespace xrt::tracking::constellation::optimizer

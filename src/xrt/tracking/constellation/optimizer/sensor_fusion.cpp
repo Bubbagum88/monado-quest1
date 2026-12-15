@@ -72,10 +72,19 @@ constructObservation(SensorFusion *fusion,
 	xrt_pose Tcv_world_cam = sample.Txr_world_cam.value();
 	math_pose_convert_from_opencv(&Tcv_world_cam, &Tcv_world_cam);
 
+	bool prefer_pnp_seed;
+	switch (device.solve_type) {
+	case CONSTELLATION_SOLVE_TYPE_BLOB_LABELS:
+	case CONSTELLATION_SOLVE_TYPE_SHALLOW_CORRESPONDENCE_SEARCH:
+	case CONSTELLATION_SOLVE_TYPE_DEEP_CORRESPONDENCE_SEARCH: prefer_pnp_seed = true; break;
+	default: prefer_pnp_seed = false; break;
+	}
+
 	out_observation = {
 	    .camera_idx = sample.camera_index,
 	    .Tcv_world_cam = Tcv_world_cam,
 	    .Tcv_cam_device_seed = device.found_pose->Tcv_cam_device,
+	    .prefer_pnp_seed = prefer_pnp_seed,
 	    .points2d = {},
 	    .points3d = {},
 	    .num_points = 0,
@@ -104,7 +113,8 @@ constructObservation(SensorFusion *fusion,
 				out_observation.points2d[out_observation.num_points] = blob.center_distorted;
 			}
 
-			out_observation.points3d[out_observation.num_points] = led_model->leds[led_idx].position;
+			out_observation.points3d[out_observation.num_points] =
+			    t_constellation_tracker_led_get_point(&led_model->leds[led_idx]);
 			out_observation.num_points += 1;
 		}
 	}
@@ -136,6 +146,19 @@ constexpr double kMaxSeedPositionPropagationSeconds = 0.5;
 
 //! The maximum gap between keyframes in seconds
 constexpr double kMaxTimeBetweenKeyframesSeconds = 5.0;
+
+//! The fewest points an observation needs before we trust its pose enough to check a solve against it.
+constexpr uint32_t kMinDisagreementPoints = 6;
+
+//! The furthest a solve can be from the observed pose before it counts as disagreeing.
+constexpr double kMaxDisagreementMeters = 0.10;
+constexpr double kMaxDisagreementRadians = DEG_TO_RAD(15);
+
+//! A disagreeing solve adds 1 to the score, an agreeing one takes this away.
+constexpr float kAgreementScoreDecay = 0.5f;
+
+//! The disagreement score at which the fusion is considered stuck, and gets reset.
+constexpr float kMaxDisagreementScore = 5.0f;
 
 constexpr bool kOptimizeWorldGravity = false;
 
@@ -804,14 +827,10 @@ private:
 };
 
 /*!
- * The observation-derived world pose of the device at `keyframe`, or `std::nullopt` if the keyframe holds no
- * observation of it.
- *
- * Where several cameras of the mosaic saw the device, the one with the most blobs wins: its PnP seed is the
- * best-conditioned of the set, and averaging across cameras would need a rotation mean this has no use for elsewhere.
+ * Returns the device observation which is the best-conditioned PnP solve (has the most points).
  */
-std::optional<xrt_pose>
-observedDevicePoseLocked(const Keyframe &keyframe)
+const DeviceObservation *
+bestObservationLocked(const Keyframe &keyframe)
 {
 	const DeviceObservation *best = nullptr;
 
@@ -824,11 +843,24 @@ observedDevicePoseLocked(const Keyframe &keyframe)
 	}
 
 	if (best == nullptr) {
+		return nullptr;
+	}
+
+	return best;
+}
+
+/*!
+ * Returns the world-space position of a device observation.
+ */
+std::optional<xrt_pose>
+observedDevicePoseLocked(const DeviceObservation *obs)
+{
+	if (obs == nullptr) {
 		return std::nullopt;
 	}
 
 	xrt_pose Tcv_world_device;
-	math_pose_transform(&best->Tcv_world_cam, &best->Tcv_cam_device_seed, &Tcv_world_device);
+	math_pose_transform(&obs->Tcv_world_cam, &obs->Tcv_cam_device_seed, &Tcv_world_device);
 	return Tcv_world_device;
 }
 
@@ -860,8 +892,8 @@ seedVelocityLocked(const SensorFusion &fusion, uint32_t keyframe_age, const xrt_
 	for (uint32_t age = keyframe_age; age-- > 0;) {
 		const Keyframe &newer = fusion.keyframeLocked(age);
 
-		if (auto p = observedDevicePoseLocked(newer)) {
-			Tcv_world_device_newer = *p;
+		if (auto p = observedDevicePoseLocked(bestObservationLocked(newer))) {
+			Tcv_world_device_newer = p.value();
 
 			newer_timestamp_ns = newer.timestamp_ns;
 			have_neighbour = true;
@@ -872,8 +904,8 @@ seedVelocityLocked(const SensorFusion &fusion, uint32_t keyframe_age, const xrt_
 	for (uint32_t age = keyframe_age + 1; age < fusion.num_keyframes; age++) {
 		const Keyframe &older = fusion.keyframeLocked(age);
 
-		if (auto p = observedDevicePoseLocked(older)) {
-			Tcv_world_device_older = *p;
+		if (auto p = observedDevicePoseLocked(bestObservationLocked(older))) {
+			Tcv_world_device_older = p.value();
 
 			older_timestamp_ns = older.timestamp_ns;
 			have_neighbour = true;
@@ -1406,7 +1438,9 @@ struct SensorFusionProblem
 
 	/*!
 	 * Seeds a keyframe's state and bias by IMU propagation from its
-	 * predecessor, falling back to PnP. Call oldest keyframe first.
+	 * predecessor, falling back to PnP if it's considered more trustworthy of a seed.
+	 *
+	 * Call oldest keyframe first.
 	 */
 	void
 	seedKeyframeLocked(SensorFusion &fusion,
@@ -1452,12 +1486,20 @@ struct SensorFusionProblem
 			return;
 		}
 
-		std::optional<xrt_pose> Tcv_world_model = observedDevicePoseLocked(fusion.keyframeLocked(keyframe_age));
+		const auto &keyframe = fusion.keyframeLocked(keyframe_age);
+
+		auto best_observation = bestObservationLocked(keyframe);
+		auto Tcv_world_model = observedDevicePoseLocked(best_observation);
 		if (Tcv_world_model.has_value()) {
 			const Vector3d velocity = seedVelocityLocked(fusion, keyframe_age, Tcv_world_model.value());
 
 			// PnP already gives the LED model pose.
 			PoseWithVelocity<double>(Tcv_world_model.value(), velocity).pack(keyframe_block.seedVec());
+		}
+
+		// Skip the IMU part if we're wanting to prefer the PnP seed here.
+		if (best_observation != nullptr && best_observation->prefer_pnp_seed) {
+			return;
 		}
 
 		// If we have an interval (almost always) and the right data parameters are seeded
@@ -1598,7 +1640,7 @@ struct SensorFusionProblem
 		this->dropPriorIfBlocksMissingLocked(fusion, keyframe_mask);
 
 		const auto &latest_imu_calib = device.getLatestImuCalibration();
-		const xrt_imu_noise_calibration &sensor_calib = device.sensor_calibration;
+		const xrt_imu_noise_calibration &sensor_calib = device.fusion_params.imu_calibration;
 
 		if (keyframe_mask != 0) {
 			auto &imu_extrinsics_block = blocks.imu_extrinsics;
@@ -1877,6 +1919,19 @@ struct SensorFusionProblem
 				        nullptr,                     //
 				        start_imu_bias_block.data(), //
 				        end_imu_bias_block.data())); //
+			}
+
+			/*
+			 * IMU extrinsics anchor residual, unless the driver asked for no anchor.
+			 */
+			if (device.fusion_params.imu_orientation_anchor_rad > 0) {
+				problem.AddResidualBlock(
+				    new ImuExtrinsicsAnchorCostFunction(new ImuExtrinsicsAnchorCostFunctor({
+				        .params = device.fusion_params,
+				        .anchor = map_quat_f64(device.stored_imu_calibration.Qcv_model_imu),
+				    })),
+				    nullptr,                       //
+				    blocks.imu_extrinsics.data()); //
 			}
 
 			{ // Oldest keyframe anchor residuals
@@ -2331,23 +2386,23 @@ struct SensorFusionProblem
 
 Device::Device(t_constellation_device_id_t id,
                const t_constellation_tracker_led_model *led_model,
-               const xrt_imu_noise_calibration &sensor_calibration)
-    : id(id),                                 //
-      led_model(led_model),                   //
-      sensor_calibration(sensor_calibration), //
-      latest_solve(std::nullopt),             //
-      latest_imu_reckon(std::nullopt),        //
-      imu_relation_history(),                 //
-      stored_imu_calibration(),               //
-      imu_write_count(0),                     //
-      imu_samples(),                          //
-      scratch_imu_samples(0)                  //
+               const t_constellation_tracker_device_fusion_params &fusion_params)
+    : id(id),                          //
+      led_model(led_model),            //
+      fusion_params(fusion_params),    //
+      latest_solve(std::nullopt),      //
+      latest_imu_reckon(std::nullopt), //
+      imu_relation_history(),          //
+      stored_imu_calibration(),        //
+      imu_write_count(0),              //
+      imu_samples(),                   //
+      scratch_imu_samples(0)           //
 {
 	// We need this field set.
-	assert(sensor_calibration.nominal_sample_interval_ns > 0);
+	assert(fusion_params.imu_calibration.nominal_sample_interval_ns > 0);
 
-	const size_t imu_samples_for_max_interval =
-	    (kMaxTimeBetweenKeyframesSeconds * U_TIME_1S_IN_NS) / sensor_calibration.nominal_sample_interval_ns;
+	const size_t imu_samples_for_max_interval = (kMaxTimeBetweenKeyframesSeconds * U_TIME_1S_IN_NS) /
+	                                            fusion_params.imu_calibration.nominal_sample_interval_ns;
 
 	assert(imu_samples_for_max_interval > 0); // ensure that it isn't too long
 
@@ -2389,6 +2444,119 @@ Device::resetLocked()
 	// Wipe the amount of IMU writes
 	this->imu_write_count.store(0, std::memory_order_relaxed);
 }
+
+/*
+ *
+ * DeviceGravityHistory
+ *
+ */
+
+void
+DeviceGravityHistory::handle(const xrt_imu_sample &cv_sample)
+{
+	std::lock_guard<os::Mutex> lock{this->lock};
+
+	const ImuBias<double> bias(map_vec3_f64(this->imu_calibration.accel_bias),
+	                           map_vec3_f64(this->imu_calibration.gyro_bias),
+	                           map_vec3_f64(this->imu_calibration.accel_scale));
+	const Vector3d accel = bias.calibrateAccel(map_vec3_f64(cv_sample.accel_m_s2));
+	const Vector3d gyro = bias.calibrateGyro(map_vec3_f64(cv_sample.gyro_rad_secs));
+
+	if (this->first_sample == 0 || cv_sample.timestamp_ns - this->last_sample > 100 * U_TIME_1MS_IN_NS) {
+		this->first_sample = cv_sample.timestamp_ns;
+		this->last_sample = cv_sample.timestamp_ns;
+		this->gravity_vec = accel;
+		return;
+	}
+
+	if (cv_sample.timestamp_ns <= this->last_sample) {
+		return;
+	}
+
+	const double elapsed = time_ns_to_s(cv_sample.timestamp_ns - this->first_sample);
+	const double dt = time_ns_to_s(cv_sample.timestamp_ns - this->last_sample);
+
+	/*
+	 * Carry the vector along with the gyro, then low-pass the raw accelerometer into it. Motion averages out of
+	 * the raw readings, it doesn't once each one has been normalized.
+	 */
+	this->gravity_vec = quat_exp_so3(-gyro * dt) * this->gravity_vec;
+	this->gravity_vec += (accel - this->gravity_vec) * dt / MIN(3.0, MAX(0.02, elapsed));
+
+	const double grav_magnitude = this->gravity_vec.norm();
+
+	const bool valid = (elapsed > 2.0 && std::abs(grav_magnitude - MATH_GRAVITY_M_S2) < 3.0) ||
+	                   (elapsed > 0.2 && std::abs(grav_magnitude - MATH_GRAVITY_M_S2) < 0.7);
+
+	this->last_sample = cv_sample.timestamp_ns;
+
+	this->entries.push_back({
+	    .timestamp_ns = cv_sample.timestamp_ns,
+	    .up_vec = map_quat_f64(this->imu_calibration.Qcv_model_imu) * (this->gravity_vec / grav_magnitude),
+	    .valid = valid,
+	});
+}
+
+void
+DeviceGravityHistory::reset()
+{
+	std::lock_guard<os::Mutex> lock{this->lock};
+
+	this->first_solve_ns = 0;
+	this->latest_solve_ns = 0;
+}
+
+void
+DeviceGravityHistory::setImuCalibration(const DeviceImuCalibration &calibration)
+{
+	std::lock_guard<os::Mutex> lock{this->lock};
+
+	this->imu_calibration = calibration;
+}
+
+void
+DeviceGravityHistory::setSolve(timepoint_ns solve_ns)
+{
+	std::lock_guard<os::Mutex> lock{this->lock};
+
+	if (this->first_solve_ns == 0) {
+		this->first_solve_ns = solve_ns;
+	}
+	this->latest_solve_ns = solve_ns;
+}
+
+bool
+DeviceGravityHistory::trustsFusion(timepoint_ns when_ns) const
+{
+	std::lock_guard<os::Mutex> lock{this->lock};
+
+	return this->first_solve_ns != 0 && this->latest_solve_ns - this->first_solve_ns >= kMinTrustedSolveSpanNs &&
+	       when_ns - this->latest_solve_ns <= kMaxTrustedReckonNs;
+}
+
+std::optional<xrt_vec3>
+DeviceGravityHistory::getUpVector(timepoint_ns when_ns) const
+{
+	std::lock_guard<os::Mutex> lock{this->lock};
+
+	for (size_t age = 0; age < this->entries.size(); age++) {
+		const Entry &entry = *this->entries.get_at_age(age);
+		if (entry.timestamp_ns > when_ns) {
+			continue;
+		}
+
+		if (!entry.valid || when_ns - entry.timestamp_ns > kMaxEntryAgeNs) {
+			return std::nullopt;
+		}
+
+		xrt_vec3 vec;
+		map_vec3(vec) = entry.up_vec.cast<float>();
+		return vec;
+	}
+
+	return std::nullopt;
+}
+
 
 /*
  *
@@ -2596,11 +2764,11 @@ SensorFusion::SensorFusion(ceres::Context *context,
                            bool deterministic,
                            t_constellation_device_id_t id,
                            const t_constellation_tracker_led_model *led_model,
-                           const xrt_imu_noise_calibration &sensor_calibration)
+                           const t_constellation_tracker_device_fusion_params &fusion_params)
     : context(context),                                    //
       log_level(debug_get_log_option_sensor_fusion_log()), //
       deterministic(deterministic),                        //
-      device(id, led_model, sensor_calibration),           //
+      device(id, led_model, fusion_params),                //
       sample_queue()                                       //
 {
 	this->problem = new SensorFusionProblem();
@@ -2654,6 +2822,8 @@ SensorFusion::setDeviceImuCalibration(const DeviceImuCalibration &calibration)
 	if (this->device.latest_solve) {
 		this->device.latest_solve->imu_calibration = calibration;
 	}
+
+	this->gravity.setImuCalibration(calibration);
 
 	/*
 	 * Blocks seeded from the old values, and the anchor built out of them, both belong to a calibration that no
@@ -2873,6 +3043,8 @@ SensorFusion::pushImuSample(const xrt_imu_sample &xr_sample)
 	math_vec3_f64_convert_from_opencv(&cv_sample.accel_m_s2, &cv_sample.accel_m_s2);
 	math_vec3_f64_convert_from_opencv(&cv_sample.gyro_rad_secs, &cv_sample.gyro_rad_secs);
 
+	this->gravity.handle(cv_sample);
+
 	// Relaxed is enough to read the count back: this thread is its only writer.
 	const uint64_t count = this->device.imu_write_count.load(std::memory_order_relaxed);
 
@@ -2909,6 +3081,26 @@ SensorFusion::pushImuSample(const xrt_imu_sample &xr_sample)
 	os_thread_helper_unlock(&this->thread);
 
 	return;
+}
+
+std::optional<xrt_vec3>
+SensorFusion::getUpVector(timepoint_ns when_ns) const
+{
+	// Once converged, the fusion's orientation holds up through swings that throw an accelerometer filter off.
+	if (this->gravity.trustsFusion(when_ns)) {
+		CovarianceRelationHistoryEntry entry{};
+		const auto result = this->device.imu_relation_history.get(when_ns, entry);
+
+		if (result == M_RELATION_HISTORY_RESULT_EXACT || result == M_RELATION_HISTORY_RESULT_INTERPOLATED) {
+			// World up is -Y in the fusion's OpenCV world.
+			xrt_vec3 up;
+			map_vec3(up) =
+			    map_quat(entry.relation.pose.orientation).conjugate() * Eigen::Vector3f(0, -1, 0);
+			return up;
+		}
+	}
+
+	return this->gravity.getUpVector(when_ns);
 }
 
 void
@@ -2993,8 +3185,40 @@ SensorFusion::resetLocked()
 	this->num_keyframes = 0;
 
 	this->num_late_samples_dropped = 0;
+	this->disagreement_score = 0.0f;
 
 	this->device.resetLocked();
+
+	// The solved biases are gone, and so is any reason to trust the fused orientation.
+	this->gravity.setImuCalibration(this->device.getLatestImuCalibration());
+	this->gravity.reset();
+}
+
+bool
+SensorFusion::updateDisagreementLocked()
+{
+	const DeviceObservation *observation = bestObservationLocked(this->keyframeLocked(0));
+	const bool solved = (this->snapshot.device.keyframe_mask & 1u) != 0;
+
+	if (!solved || observation == nullptr || observation->num_points < kMinDisagreementPoints) {
+		return false;
+	}
+
+	const xrt_pose observed = observedDevicePoseLocked(observation).value();
+	const SolvedDeviceKeyframe &solve = this->snapshot.keyframes[0].device;
+
+	const double position_error =
+	    (map_vec3(observed.position).cast<double>() - map_vec3_f64(solve.Tcv_world_device)).norm();
+	const double rotation_error =
+	    map_quat(observed.orientation).cast<double>().angularDistance(map_quat_f64(solve.Qcv_world_device));
+
+	if (position_error > kMaxDisagreementMeters || rotation_error > kMaxDisagreementRadians) {
+		this->disagreement_score += 1.0f;
+	} else {
+		this->disagreement_score = std::max(0.0f, this->disagreement_score - kAgreementScoreDecay);
+	}
+
+	return this->disagreement_score >= kMaxDisagreementScore;
 }
 
 bool
@@ -3105,13 +3329,13 @@ SensorFusion::preintegrateDeviceLocked(bool &work_remaining)
 			continue;
 		}
 
-		preintegration.imu_preintegration = preintegrate(std::span<const xrt_imu_sample>(samples_buf.data(),
-		                                                                                 num_samples), //
-		                                                 first_after,                                  //
-		                                                 bias,                                         //
-		                                                 this->device.sensor_calibration,              //
-		                                                 start_keyframe->timestamp_ns,                 //
-		                                                 end_keyframe.timestamp_ns);                   //
+		preintegration.imu_preintegration = preintegrate( //
+		    {samples_buf.data(), num_samples},            //
+		    first_after,                                  //
+		    bias,                                         //
+		    this->device.fusion_params.imu_calibration,   //
+		    start_keyframe->timestamp_ns,                 //
+		    end_keyframe.timestamp_ns);                   //
 
 		preintegration.state = DevicePreintegrationState::Integrated;
 		interval_closed = true;
@@ -3156,12 +3380,13 @@ SensorFusion::reckonToLatestImu(DeviceSolveState &inout_solve)
 	}
 
 	const timepoint_ns start_ns = inout_solve.time_ns;
-	integrateToTimestampHistory(this->snapshot.world_gravity_mag,                                 //
-	                            device.sensor_calibration,                                        //
-	                            inout_solve,                                                      //
-	                            std::span<const xrt_imu_sample>(samples_buf.data(), num_samples), //
-	                            device.imu_relation_history,                                      //
-	                            this);                                                            //
+	integrateToTimestampHistory(                                          //
+	    this->snapshot.world_gravity_mag,                                 //
+	    device.fusion_params.imu_calibration,                             //
+	    inout_solve,                                                      //
+	    std::span<const xrt_imu_sample>(samples_buf.data(), num_samples), //
+	    device.imu_relation_history,                                      //
+	    this);                                                            //
 
 	SF_TRACE(this, "Filled relation history for device %d from %" PRIi64 " to %" PRIi64, device.id, start_ns,
 	         samples_buf[num_samples - 1].timestamp_ns);
@@ -3281,6 +3506,13 @@ SensorFusion::tickLocked(bool have_new_input)
 		return;
 	}
 
+	// A stuck fusion can't solve its way back out, so start over from fresh observations.
+	if (this->updateDisagreementLocked()) {
+		SF_WARN(this, "Fusion for %d keeps disagreeing with its observations, resetting.", this->device.id);
+		this->resetLocked();
+		return;
+	}
+
 	SolveSnapshot &snapshot = this->snapshot;
 
 #ifdef XRT_FEATURE_RERUN
@@ -3335,7 +3567,7 @@ SensorFusion::tickLocked(bool have_new_input)
 		    relation,                                     //
 		    keyframe.timestamp_ns,                        //
 		    keyframe.device.covariance,                   //
-		    &this->device.sensor_calibration,             //
+		    &this->device.fusion_params.imu_calibration,  //
 		    keyframe.device.raw_imu_sample,               //
 		    keyframe.device.calibrated_imu_sample,        //
 		    map_vec3_f64(keyframe.device.accel_scale),    //
@@ -3370,6 +3602,9 @@ SensorFusion::tickLocked(bool have_new_input)
 		        },
 		    .covariance = keyframe.device.covariance,
 		};
+
+		this->gravity.setImuCalibration(this->device.latest_solve->imu_calibration);
+		this->gravity.setSolve(keyframe.timestamp_ns);
 
 		/*
 		 * Restart dead reckoning from this solve, carried forward to the newest IMU sample. That integrates the

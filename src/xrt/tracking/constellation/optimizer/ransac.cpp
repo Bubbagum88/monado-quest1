@@ -18,6 +18,7 @@
 #include "constellation/correspondence_search.h"
 
 #include "ransac.hpp"
+#include "led_lensing.hpp"
 
 #include <algorithm>
 #include <cstdlib>
@@ -65,13 +66,12 @@ bool
 ransacPose(bool deterministic,
            const camera_model &dist,
            const std::vector<t_blob *> &data_points_2d_f32,
-           const std::vector<Eigen::Vector3f> &data_points_3d_f32,
-           const std::vector<Eigen::Vector3f> &data_points_3d_normals_f32,
+           const std::vector<t_constellation_led_point> &data_points_3d,
            std::vector<size_t> &inlier_indices,
            xrt_pose &out_pose)
 {
-	if (data_points_2d_f32.size() != data_points_3d_f32.size()) {
-		throw std::invalid_argument("data_points_2d_f32 and data_points_3d_f32 must have the same size");
+	if (data_points_2d_f32.size() != data_points_3d.size()) {
+		throw std::invalid_argument("data_points_2d_f32 and data_points_3d must have the same size");
 	}
 
 	std::mt19937 rng(deterministic ? 88888888 : std::random_device{}());
@@ -94,9 +94,17 @@ ransacPose(bool deterministic,
 		data_points_homog_max_dist_sq[i] = size.squaredNorm();
 	}
 
-	// Convert 3D points to double precision for lambdatwist
+	/*
+	 * Lambdatwist solves on the bare LED positions, since lensing needs a pose to know the viewing angle. The
+	 * anchor checks below test lambdatwist itself, so they use these too, while the 4th point and inlier checks
+	 * use where each LED's blob should actually appear.
+	 */
+	std::vector<Eigen::Vector3f> data_points_3d_f32(num_data_points);
+	std::vector<Eigen::Vector3f> data_points_3d_normals_f32(num_data_points);
 	std::vector<Eigen::Vector3d> data_points_3d_f64(num_data_points);
 	for (size_t i = 0; i < num_data_points; ++i) {
+		data_points_3d_f32[i] = map_vec3(data_points_3d[i].position);
+		data_points_3d_normals_f32[i] = map_vec3(data_points_3d[i].normal);
 		data_points_3d_f64[i] = data_points_3d_f32[i].cast<double>();
 	}
 
@@ -212,9 +220,10 @@ ransacPose(bool deterministic,
 			}
 
 			// Check against the 4th point to check the proposed P3P solution
+			const Eigen::Quaternionf Q_cam_model = map_quat(pose.orientation);
+			const Eigen::Vector3f T_cam_model = map_vec3(pose.position);
 			Eigen::Vector3f checkpos_eigen =
-			    map_quat(pose.orientation) * data_points_3d_f32[random_indices[3]] +
-			    map_vec3(pose.position);
+			    transformLedPoint<float>(Q_cam_model, T_cam_model, data_points_3d[random_indices[3]]);
 			Eigen::Vector3f projected_checkpos = checkpos_eigen / checkpos_eigen.z();
 
 			// Subtract projected point from undistorted 4th reference point to check error
@@ -229,9 +238,8 @@ ransacPose(bool deterministic,
 				current_inlier_indices.clear();
 				for (size_t datapoint = 0; datapoint < num_data_points; datapoint++) {
 					// Transform the 3D point into the camera frame using the estimated pose
-					Eigen::Vector3f checkpos =
-					    map_quat(pose.orientation) * data_points_3d_f32[datapoint] +
-					    map_vec3(pose.position);
+					Eigen::Vector3f checkpos = transformLedPoint<float>(Q_cam_model, T_cam_model,
+					                                                    data_points_3d[datapoint]);
 
 					/*!
 					 * LEDs can be closer than the device's origin (gated by @ref

@@ -18,6 +18,7 @@
 
 #include "lambdatwist/lambdatwist_p3p.h"
 #include "correspondence_search.h"
+#include "led_lensing.h"
 #include "led_search_model.h"
 #include "image_point_sort.h"
 
@@ -108,13 +109,13 @@
 
 #if CHECK_ALL_PROJECTIONS
 static void
-project_led_point(struct xrt_vec3 *led_pos,
+project_led_point(const struct t_constellation_tracker_led *led,
                   struct xrt_pose *pose,
                   struct camera_model *calib,
                   struct xrt_vec2 *out_point)
 {
 	struct xrt_vec3 tmp;
-	math_pose_transform_point(pose, led_pos, &tmp);
+	led_lensing_transform_led(pose, led, &tmp);
 	t_camera_models_project(&calib->calib_pinhole, tmp.x, tmp.y, tmp.z, &out_point->x, &out_point->y);
 }
 #endif
@@ -184,23 +185,14 @@ correspondence_search_project_pose(struct correspondence_search *cs,
 
 	// See if we need to make a gravity vector alignment check
 	if (mi->search_flags & CS_FLAG_MATCH_GRAVITY) {
-		struct xrt_quat pose_gravity_swing, pose_gravity_twist;
+		// Rotate the device's up into camera space, it should match the camera's up
+		struct xrt_vec3 pose_up;
+		math_quat_rotate_vec3(&pose->orientation, &mi->device_up, &pose_up);
 
-		math_quat_decompose_swing_twist(&pose->orientation, &mi->gravity_vector, &pose_gravity_swing,
-		                                &pose_gravity_twist);
-
-		// Calculate the difference between the amount of gravity swing, ignoring axis
-		float pose_angle = fabsf(acosf(pose_gravity_swing.w)) - fabsf(acosf(mi->gravity_swing.w));
-		if (pose_angle > mi->gravity_tolerance_rad) {
-			CS_FULL_DEBUG(
-			    cs,
-			    "model %d failed pose match - orientation was not within tolerance (error %f deg > %f "
-			    "deg) gravity vec %f %f %f pose %f %f %f %f swing %f %f %f %f prior swing %f %f %f %f",
-			    mi->id, RAD_TO_DEG(pose_angle), RAD_TO_DEG(mi->gravity_tolerance_rad), mi->gravity_vector.x,
-			    mi->gravity_vector.y, mi->gravity_vector.z, pose->orientation.x, pose->orientation.y,
-			    pose->orientation.z, pose->orientation.w, pose_gravity_swing.x, pose_gravity_swing.y,
-			    pose_gravity_swing.z, pose_gravity_swing.w, mi->gravity_swing.x, mi->gravity_swing.y,
-			    mi->gravity_swing.z, mi->gravity_swing.w);
+		if (m_vec3_dot(pose_up, mi->cam_up) < mi->gravity_cos_tolerance) {
+			CS_FULL_DEBUG(cs, "model %d failed pose match - up %f %f %f off from cam up %f %f %f by %f deg",
+			              mi->id, pose_up.x, pose_up.y, pose_up.z, mi->cam_up.x, mi->cam_up.y, mi->cam_up.z,
+			              RAD_TO_DEG(acosf(CLAMP(m_vec3_dot(pose_up, mi->cam_up), -1.f, 1.f))));
 			return false;
 		}
 	}
@@ -362,7 +354,6 @@ check_led_against_model_subset(struct correspondence_search *cs,
 {
 	const struct t_constellation_search_model *model = mi->model;
 	double x[3][3];
-	struct xrt_vec3 *xcheck;
 	double *y1, *y2, *y3;
 	double Rs[4][9], Ts[4][3];
 
@@ -405,7 +396,6 @@ check_led_against_model_subset(struct correspondence_search *cs,
 		x[i][1] = model_leds[i]->position.y;
 		x[i][2] = model_leds[i]->position.z;
 	}
-	xcheck = &model_leds[3]->position;
 
 	// @todo It would be better if this spat out quaternions, then we wouldn't need to convert below
 	int valid = lambdatwist_p3p(y1, y2, y3, x[0], x[1], x[2], Rs, Ts);
@@ -503,7 +493,7 @@ check_led_against_model_subset(struct correspondence_search *cs,
 #if CHECK_ALL_PROJECTIONS
 			struct xrt_vec2 reprojected;
 
-			project_led_point(&model_leds[p]->position, &pose, cs->calib, &reprojected);
+			project_led_point(model_leds[p], &pose, cs->calib, &reprojected);
 			double xdiff = reprojected.x - blobs[p]->blob->center_undistorted.x;
 			double ydiff = reprojected.y - blobs[p]->blob->center_undistorted.y;
 
@@ -519,9 +509,8 @@ check_led_against_model_subset(struct correspondence_search *cs,
 			continue;
 		}
 
-		// Check against the 4th point to check the proposed P3P solution
-		math_quat_rotate_vec3(&pose.orientation, xcheck, &checkpos);
-		math_vec3_accum(&pose.position, &checkpos);
+		// Check against the 4th point to check the proposed P3P solution, where its blob should appear
+		led_lensing_transform_led(&pose, model_leds[3], &checkpos);
 		math_vec3_scalar_mul(1.0 / checkpos.z, &checkpos);
 
 		// Subtract projected point from undistorted 4th reference point to check error
@@ -564,8 +553,9 @@ check_led_against_model_subset(struct correspondence_search *cs,
 				         "         %f,%f,%f -> %f %f"
 				         "         %f,%f,%f -> %f %f",
 				         x[0][0], x[0][1], x[0][2], y1[0], y1[1], x[1][0], x[1][1], x[1][2], y2[0],
-				         y2[1], x[2][0], x[2][1], x[2][2], y3[0], y3[1], xcheck->x, xcheck->y,
-				         xcheck->z, checkblob.x, checkblob.y);
+				         y2[1], x[2][0], x[2][1], x[2][2], y3[0], y3[1], model_leds[3]->position.x,
+				         model_leds[3]->position.y, model_leds[3]->position.z, checkblob.x,
+				         checkblob.y);
 #endif
 			}
 		} else {
@@ -966,7 +956,8 @@ correspondence_search_find_one_pose(struct correspondence_search *cs,
                                     struct xrt_pose *inout_pose,
                                     const struct xrt_vec3 *pos_error_thresh,
                                     const struct xrt_vec3 *rot_error_thresh,
-                                    const struct xrt_vec3 *gravity_vector,
+                                    const struct xrt_vec3 *device_up,
+                                    const struct xrt_vec3 *cam_up,
                                     float gravity_tolerance_rad,
                                     struct pose_metrics *out_score)
 {
@@ -996,17 +987,12 @@ correspondence_search_find_one_pose(struct correspondence_search *cs,
 	}
 
 	if (search_flags & CS_FLAG_MATCH_GRAVITY) {
-		struct xrt_quat pose_gravity_twist;
+		assert(device_up != NULL);
+		assert(cam_up != NULL);
 
-		// We need a pose prior to extract the gravity swing to match
-		assert((search_flags & CS_FLAG_HAVE_POSE_PRIOR) != 0);
-		assert(gravity_vector != NULL);
-
-		mi.gravity_vector = *gravity_vector;
-		mi.gravity_tolerance_rad = gravity_tolerance_rad;
-
-		math_quat_decompose_swing_twist(&inout_pose->orientation, gravity_vector, &mi.gravity_swing,
-		                                &pose_gravity_twist);
+		mi.device_up = *device_up;
+		mi.cam_up = *cam_up;
+		mi.gravity_cos_tolerance = cosf(gravity_tolerance_rad);
 	}
 
 	if (search_pose_for_model(cs, &mi) && (mi.match_flags & POSE_MATCH_GOOD)) {

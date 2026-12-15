@@ -21,6 +21,8 @@
 #include "imu_preintegration.hpp"
 #include "covariance_relation_history.hpp"
 
+#include "util/u_template_historybuf.hpp"
+
 #include <array>
 #include <atomic>
 #include <ceres/context.h>
@@ -79,10 +81,13 @@ struct DeviceObservation
 	//! The seed cam->device transform
 	xrt_pose Tcv_cam_device_seed;
 
+	//! Whether to prefer the provided PnP seed.
+	bool prefer_pnp_seed;
+
 	//! 2D observations
 	std::array<xrt_vec2, XRT_CONSTELLATION_MAX_LEDS_PER_DEVICE> points2d;
 	//! 3D model correspondences
-	std::array<xrt_vec3, XRT_CONSTELLATION_MAX_LEDS_PER_DEVICE> points3d;
+	std::array<t_constellation_led_point, XRT_CONSTELLATION_MAX_LEDS_PER_DEVICE> points3d;
 
 	uint32_t num_points;
 };
@@ -219,6 +224,72 @@ struct DeviceImuCalibration
 	xrt_quat_f64 Qcv_model_imu XRT_QUAT_IDENTITY;
 };
 
+/*!
+ * Estimates world up in the device's LED model frame, for checking that camera poses are upright.
+ *
+ * Fed by the IMU thread, updated by the fusion thread after each solve, and read by the camera threads.
+ */
+struct DeviceGravityHistory
+{
+public: // Fields
+	//! World up at a single point in time, in the device's OpenCV LED model frame.
+	struct Entry
+	{
+		timepoint_ns timestamp_ns;
+		Eigen::Vector3d up_vec;
+		bool valid;
+	};
+
+	//! Enough for 256ms of samples from a 1000hz IMU.
+	static constexpr size_t kMaxEntries = 256;
+	//! Entries older than this relative to the requested time are not used.
+	static constexpr time_duration_ns kMaxEntryAgeNs = 100 * U_TIME_1MS_IN_NS;
+
+	//! How long the fusion has to have been solving before its orientation is trusted for up.
+	static constexpr time_duration_ns kMinTrustedSolveSpanNs = 5 * U_TIME_1S_IN_NS;
+	//! How long the dead reckoned orientation stays trusted after the last solve.
+	static constexpr time_duration_ns kMaxTrustedReckonNs = 30 * U_TIME_1S_IN_NS;
+
+	// Filter state, only touched by the IMU thread.
+	timepoint_ns first_sample{0};
+	timepoint_ns last_sample{0};
+	Eigen::Vector3d gravity_vec{0, -MATH_GRAVITY_M_S2, 0};
+
+	//! Protects everything below.
+	mutable os::Mutex lock;
+	auxiliary::util::HistoryBuffer<Entry, kMaxEntries> entries{};
+
+	//! The latest solved IMU calibration, so the filter runs on calibrated samples.
+	DeviceImuCalibration imu_calibration{};
+
+	//! The first and latest solve since the fusion was last reset, 0 when there hasn't been one.
+	timepoint_ns first_solve_ns{0};
+	timepoint_ns latest_solve_ns{0};
+
+public: // Methods
+	//! Feeds an IMU sample in OpenCV conventions through the filter, call from the IMU thread.
+	void
+	handle(const xrt_imu_sample &cv_sample);
+
+	void
+	reset();
+
+	void
+	setImuCalibration(const DeviceImuCalibration &calibration);
+
+	//! Records a solve at @p solve_ns, or forgets them all when @p solve_ns is 0.
+	void
+	setSolve(timepoint_ns solve_ns);
+
+	//! Whether the fusion has been solving for long enough, recently enough, to take its orientation as up.
+	bool
+	trustsFusion(timepoint_ns when_ns) const;
+
+	//! Gets the filtered up vector at or before @p when_ns, if there is a recent and valid one.
+	std::optional<xrt_vec3>
+	getUpVector(timepoint_ns when_ns) const;
+};
+
 struct DeviceSolveState
 {
 	//! The time of the solve
@@ -247,8 +318,8 @@ public: // Fields
 
 	const t_constellation_tracker_led_model *const led_model;
 
-	//! The noise model and bias behaviour of the device's IMU, as the driver gave it.
-	const xrt_imu_noise_calibration sensor_calibration;
+	//! The driver's device/IMU parameters for the fusion.
+	t_constellation_tracker_device_fusion_params fusion_params;
 
 	//! The latest fused solve.
 	std::optional<DeviceSolveState> latest_solve;
@@ -266,7 +337,7 @@ public: // Fields
 	 */
 	CovarianceRelationHistory keyframe_relation_history;
 
-	//! Pre-calibrated accelerometer bias, in meters per second squared.
+	//! Pre-calibrated IMU parameters.
 	DeviceImuCalibration stored_imu_calibration;
 
 	/*!
@@ -301,7 +372,7 @@ public: // Fields
 public: // Methods
 	Device(t_constellation_device_id_t id,
 	       const t_constellation_tracker_led_model *led_model,
-	       const xrt_imu_noise_calibration &sensor_calibration);
+	       const t_constellation_tracker_device_fusion_params &fusion_params);
 	~Device();
 
 	const DeviceImuCalibration &
@@ -386,7 +457,7 @@ struct SnapshotObservation
 
 	uint32_t num_points;
 	std::array<xrt_vec2, XRT_CONSTELLATION_MAX_LEDS_PER_DEVICE> points2d;
-	std::array<xrt_vec3, XRT_CONSTELLATION_MAX_LEDS_PER_DEVICE> points3d;
+	std::array<t_constellation_led_point, XRT_CONSTELLATION_MAX_LEDS_PER_DEVICE> points3d;
 };
 
 struct SnapshotKeyframe
@@ -513,8 +584,14 @@ public: // Fields
 	//! How many camera samples have been dropped for turning up after their keyframe was already sealed.
 	uint64_t num_late_samples_dropped{0};
 
+	//! Grows as solves disagree with their observations, see @ref updateDisagreementLocked.
+	float disagreement_score{0.0f};
+
 	//! The active Ceres problem.
 	struct SensorFusionProblem *problem{nullptr};
+
+	//! World up in the device's frame, for the camera threads' upright checks.
+	DeviceGravityHistory gravity;
 
 #ifdef XRT_FEATURE_RERUN
 	/*!
@@ -576,6 +653,14 @@ private: // Methods
 	bool
 	preintegrateDeviceLocked(bool &work_remaining);
 
+	/*!
+	 * Scores the newest solve against what the cameras observed.
+	 *
+	 * @return `true` when solves have disagreed for long enough that the fusion is stuck and should be reset.
+	 */
+	bool
+	updateDisagreementLocked();
+
 	//! Triggers the sensor fusion to reset it's state
 	void
 	resetLocked();
@@ -587,15 +672,15 @@ public: // Methods
 	 * @param context       The Ceres context to use
 	 * @param deterministic Whether to not startup a separate thread, and run the fusion on the same
 	 *                      thread as the callee's push functions.
-	 * @param id                 The ID of the constellation device
-	 * @param led_model          The LED model of the device
-	 * @param sensor_calibration The noise model and bias behaviour of the device's IMU
+	 * @param id            The ID of the constellation device
+	 * @param led_model     The LED model of the device
+	 * @param fusion_params The fusion parameters of the device/IMU
 	 */
 	SensorFusion(ceres::Context *context,
 	             bool deterministic,
 	             t_constellation_device_id_t id,
 	             const t_constellation_tracker_led_model *led_model,
-	             const xrt_imu_noise_calibration &sensor_calibration);
+	             const t_constellation_tracker_device_fusion_params &fusion_params);
 
 	~SensorFusion();
 
@@ -657,6 +742,14 @@ public: // Methods
 	 */
 	void
 	pushImuSample(const xrt_imu_sample &sample);
+
+	/*!
+	 * World up in the device's LED model frame at @p when_ns, in OpenCV conventions.
+	 *
+	 * From the fused orientation once the fusion can be trusted, otherwise from filtering the accelerometer.
+	 */
+	std::optional<xrt_vec3>
+	getUpVector(timepoint_ns when_ns) const;
 
 	//! Provides the latest predicted device pose for the requested timestamp.
 	void
