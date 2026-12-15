@@ -52,13 +52,18 @@ here is installed by the Lineage image/test thread; see `drops/drop*/README.txt`
 
 ## Credits and licences
 
-* **Monado** is by Collabora and the Monado contributors (BSL-1.0 and the licences in
-  `LICENSES/`); this fork follows upstream `5654211e` and keeps its licence files.
-* **Quest1-SteamOS** by nicolas-riera (MIT) is the prior art for the Quest 1 tracking path:
-  the `libossdk` call sequence, the controller button layout, the `q1track` shared-memory
-  layout and `ovrstub`. This work was read against their repository at `dda4302`.
-* **LineageOS** and the Monterey device tree by literallycat; the Lineage bring-up work is in
-  `Bubbagum88/lineage_device_oculus_monterey`.
-* Meta's libraries (`libossdk`, `trackingservice`, ...) are **not** included and are not
-  redistributed here; they come from the headset's own firmware.
+The Quest 1 driver (`src/xrt/drivers/quest1/`) and `q1posed` are ours (BSL-1.0, like Monado).
+
+* **Monado**: Collabora and the Monado contributors (BSL-1.0, licences in `LICENSES/`). This fork
+  follows upstream `5654211e`.
+* **Khronos Group**: the OpenXR loader and `hello_xr` (Apache-2.0).
+* **Quest1-SteamOS** by nicolas-riera (MIT): the pose shared-memory layout (`q1track_shm`), the
+  `q1trackd`/`ovrstub` approach, the libossdk call sequence and controller button layout, and
+  lens numbers. Read against their repository at `dda4302`.
+* **openquest** (DIYTechnologist, ryanm101): facts only. No licence, no code copied.
+* **Basalt** (BSD-3) and the Monado SLAM dataset paper (arXiv 2508.00088): the direction for
+  tracking beyond Meta's stack (not used yet).
+* **LineageOS** and the Essential `mata` maintainers for the base, and literallycat for the
+  Monterey device tree (`Bubbagum88/lineage_device_oculus_monterey`).
 * Betta Home (`Bubbagum88/betta-quest`) is the first OpenXR client.
+* Meta's libraries are **not** included or redistributed; they come from the headset's own firmware.
