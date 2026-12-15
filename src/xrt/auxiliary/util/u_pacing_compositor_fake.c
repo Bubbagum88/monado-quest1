@@ -372,6 +372,37 @@ pc_predict_frame(struct u_pacing_compositor *upc,
 	u_metrics_write_system_frame(&umsf);
 }
 
+// Diagnostic accumulators (Quest 1): compositor CPU and GPU time per second.
+static int64_t q1_gpu_sum, q1_gpu_max;
+static uint32_t q1_gpu_n;
+
+static void
+q1_comp_stats(struct frame *f, int64_t when_ns)
+{
+	static int64_t win_start, sum_cpu, max_cpu;
+	static uint32_t n;
+	int64_t cpu_ns = f->when_submit_end_ns - f->when_woke_ns;
+	sum_cpu += cpu_ns;
+	max_cpu = cpu_ns > max_cpu ? cpu_ns : max_cpu;
+	n++;
+	if (win_start == 0) {
+		win_start = when_ns;
+	}
+	if (when_ns - win_start >= U_TIME_1S_IN_NS && n > 0) {
+		char l[200];
+		double gpu_avg = q1_gpu_n ? time_ns_to_ms_f(q1_gpu_sum / q1_gpu_n) : -1.0;
+		snprintf(l, sizeof(l), "comp frames=%u cpu_avg_ms=%.1f cpu_max_ms=%.1f gpu_avg_ms=%.1f gpu_max_ms=%.1f", n,
+		         time_ns_to_ms_f(sum_cpu / n), time_ns_to_ms_f(max_cpu), gpu_avg, time_ns_to_ms_f(q1_gpu_max));
+		U_LOG_I("COMP: %s (gpu -1 = no GPU timestamps)", l);
+		u_q1_frame_stats_set(2, l);
+		sum_cpu = max_cpu = 0;
+		n = 0;
+		q1_gpu_sum = q1_gpu_max = 0;
+		q1_gpu_n = 0;
+		win_start = when_ns;
+	}
+}
+
 static void
 pc_mark_point(struct u_pacing_compositor *upc, enum u_timing_point point, int64_t frame_id, int64_t when_ns)
 {
@@ -390,6 +421,7 @@ pc_mark_point(struct u_pacing_compositor *upc, enum u_timing_point point, int64_
 	case U_TIMING_POINT_SUBMIT_BEGIN: f->when_submit_began_ns = when_ns; break;
 	case U_TIMING_POINT_SUBMIT_END:
 		f->when_submit_end_ns = when_ns;
+		q1_comp_stats(f, when_ns);
 		calc_frame_stats(ft, f);
 		break;
 	default: assert(false);
@@ -421,29 +453,9 @@ pc_info_gpu(
 	if (f != NULL) {
 		calc_gpu_stats(ft, f, gpu_start_ns, gpu_end_ns);
 
-		// Once a second: compositor CPU, GPU time and GPU start delay (diagnostic for dropped frames).
-		static int64_t win_start, sum_cpu, sum_gpu, max_cpu, max_gpu, max_delay;
-		static uint32_t n;
-		int64_t cpu_ns = f->when_submit_end_ns - f->when_woke_ns;
-		int64_t gpu_ns = gpu_end_ns - gpu_start_ns;
-		int64_t delay_ns = gpu_start_ns > f->when_submit_began_ns ? gpu_start_ns - f->when_submit_began_ns : 0;
-		sum_cpu += cpu_ns;
-		sum_gpu += gpu_ns;
-		max_cpu = cpu_ns > max_cpu ? cpu_ns : max_cpu;
-		max_gpu = gpu_ns > max_gpu ? gpu_ns : max_gpu;
-		max_delay = delay_ns > max_delay ? delay_ns : max_delay;
-		n++;
-		if (win_start == 0) {
-			win_start = when_ns;
-		}
-		if (when_ns - win_start >= U_TIME_1S_IN_NS && n > 0) {
-			UPC_LOG_I("COMP frames %u/s: wake->submit end avg %.1f max %.1f ms | GPU avg %.1f max %.1f ms | GPU start delay max %.1f ms",
-			          n, time_ns_to_ms_f(sum_cpu / n), time_ns_to_ms_f(max_cpu), time_ns_to_ms_f(sum_gpu / n),
-			          time_ns_to_ms_f(max_gpu), time_ns_to_ms_f(max_delay));
-			sum_cpu = sum_gpu = max_cpu = max_gpu = max_delay = 0;
-			n = 0;
-			win_start = when_ns;
-		}
+		q1_gpu_sum += gpu_end_ns - gpu_start_ns;
+		q1_gpu_max = (int64_t)(gpu_end_ns - gpu_start_ns) > q1_gpu_max ? (int64_t)(gpu_end_ns - gpu_start_ns) : q1_gpu_max;
+		q1_gpu_n++;
 	}
 
 	if (u_metrics_is_active()) {

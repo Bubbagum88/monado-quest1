@@ -446,6 +446,14 @@ main(int argc, char **argv)
 		return 1;
 	}
 	hap = open_haptics();
+	{
+		// World-readable frame-timing text file the Monado service rewrites once a second (apps may read it).
+		int sfd = open("/dev/q1track/frametimes", O_RDWR | O_CREAT | O_CLOEXEC, 0666);
+		if (sfd >= 0) {
+			fchmod(sfd, 0666);
+			close(sfd);
+		}
+	}
 	// Real-time for this thread only; libossdk's binder threads stay normal.
 	struct sched_param sp = {.sched_priority = 10};
 	if (sched_setscheduler(0, SCHED_FIFO, &sp) != 0) {

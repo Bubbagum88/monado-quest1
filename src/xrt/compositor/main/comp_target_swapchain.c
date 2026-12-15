@@ -1124,6 +1124,10 @@ comp_target_swapchain_present(struct comp_target *ct,
 			COMP_INFO(cts->base.c, "FPS: %.1f presents/s, %u slipped (>20 ms), worst interval %.1f ms",
 			          (double)frames * 1e9 / (double)(now - window_start_ns), slipped,
 			          (double)worst_ns / 1e6);
+			char l[200];
+			snprintf(l, sizeof(l), "present fps=%.1f slipped=%u worst_ms=%.1f",
+			         (double)frames * 1e9 / (double)(now - window_start_ns), slipped, (double)worst_ns / 1e6);
+			u_q1_frame_stats_set(0, l);
 			frames = 0;
 			slipped = 0;
 			worst_ns = 0;
