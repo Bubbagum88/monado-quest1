@@ -92,6 +92,12 @@ rift_touch_calibration_parse(const char *calibration_data,
 		out_calibration->T_model_imu.y = imu_position_array[1].asDouble();
 		out_calibration->T_model_imu.z = imu_position_array[2].asDouble();
 
+		/*
+		 * The lensing models, "ModelN": [num_coefficients, c0, c1, ...], each LED picks one by index. We
+		 * only take models we can hold, an LED with any other model is left without lensing.
+		 */
+		auto lensing_models = tracked_object["Lensing"];
+
 		auto leds = tracked_object["ModelPoints"];
 		out_calibration->num_leds = leds.asObject().size();
 		out_calibration->leds =
@@ -114,6 +120,24 @@ rift_touch_calibration_parse(const char *calibration_data,
 			led.tight_angle_rad = DEG_TO_RAD(led_object[7].asDouble());
 
 			led.lensing_model = led_object[8].asInt(-1);
+			led.lensing = {};
+
+			if (led.lensing_model >= 0 && lensing_models.isObject()) {
+				auto model = lensing_models["Model" + std::to_string(led.lensing_model)];
+				const int num_coefficients = model[0].asInt(0);
+
+				if (num_coefficients > 0 &&
+				    num_coefficients <= T_CONSTELLATION_LED_LENSING_MAX_COEFFICIENTS) {
+					led.lensing.num_coefficients = static_cast<uint32_t>(num_coefficients);
+					for (int c = 0; c < num_coefficients; c++) {
+						led.lensing.coefficients[c] =
+						    static_cast<float>(model[c + 1].asDouble());
+					}
+				} else {
+					U_LOG_W("LED %zu uses lensing model %d with %d coefficients, ignoring it", i,
+					        led.lensing_model, num_coefficients);
+				}
+			}
 		}
 	} catch (const std::exception &e) {
 		U_LOG_E("Exception while parsing touch controller calibration JSON: %s", e.what());
@@ -144,6 +168,7 @@ rift_touch_calibration_parse(const char *calibration_data,
 		    //! @todo: we might want to consider splitting it in two like oculus has
 		    .visibility_angle = json_led.tight_angle_rad,
 		    .id = static_cast<t_constellation_led_id_it>(i),
+		    .lensing = json_led.lensing,
 		};
 	}
 

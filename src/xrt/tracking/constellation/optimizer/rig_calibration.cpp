@@ -1126,7 +1126,7 @@ RigCalibration::pushCameraSample(ConstellationTracker *tracker, const CameraSamp
 
 		uint32_t num_points = 0;
 		std::array<xrt_vec2, XRT_CONSTELLATION_MAX_LEDS_PER_DEVICE> points2d;
-		std::array<xrt_vec3, XRT_CONSTELLATION_MAX_LEDS_PER_DEVICE> points3d;
+		std::array<t_constellation_led_point, XRT_CONSTELLATION_MAX_LEDS_PER_DEVICE> points3d;
 
 		for (uint32_t j = 0; j < sample.blob_count; j++) {
 			const auto &blob = sample.blobs[j];
@@ -1149,7 +1149,8 @@ RigCalibration::pushCameraSample(ConstellationTracker *tracker, const CameraSamp
 				} else {
 					points2d[num_points] = blob.center_distorted;
 				}
-				points3d[num_points] = device->search_model->led_model->leds[index].position;
+				points3d[num_points] = t_constellation_tracker_led_get_point(
+				    &device->search_model->led_model->leds[index]);
 				num_points++;
 			}
 		}

@@ -13,11 +13,14 @@
 #include "xrt/xrt_frame.h"
 
 #include "math/m_api.h"
+#include "math/m_eigen_interop.hpp"
 #include "math/m_vec3.h"
 
 #include "tracking/t_tracking.h"
 #include "tracking/t_constellation.h"
 #include "tracking/t_camera_models.hpp"
+
+#include "optimizer/led_lensing.hpp"
 
 #include <rerun.hpp>
 
@@ -94,7 +97,7 @@ reprojectionErrorPixels(const t_camera_model_params &dist,
                         const xrt_pose &Tcv_world_device,
                         uint32_t num_points,
                         std::span<const xrt_vec2> points2d,
-                        std::span<const xrt_vec3> points3d)
+                        std::span<const t_constellation_led_point> points3d)
 {
 	const xrt_pose Tcv_cam_device = predictedCameraDevicePose(Tcv_world_cam, Tcv_world_device);
 
@@ -103,8 +106,10 @@ reprojectionErrorPixels(const t_camera_model_params &dist,
 
 	for (size_t i = 0; i < num_points; i++) {
 		xrt_vec3 T_cam_led;
-		math_quat_rotate_vec3(&Tcv_cam_device.orientation, &points3d[i], &T_cam_led);
-		T_cam_led = T_cam_led + Tcv_cam_device.position;
+		auxiliary::math::map_vec3(T_cam_led) = optimizer::transformLedPoint<float>( //
+		    auxiliary::math::map_quat(Tcv_cam_device.orientation),                  //
+		    auxiliary::math::map_vec3(Tcv_cam_device.position),                     //
+		    points3d[i]);                                                           //
 
 		if (T_cam_led.z <= 0.0f) {
 			// Behind the camera, so there is no pixel to compare against.

@@ -50,15 +50,15 @@ struct PnPOptimizeCostFunctor
 private: // Fields
 	uint32_t num_leds;
 	const std::vector<Eigen::Vector2f> &blob_positions;
-	const std::vector<Eigen::Vector3f> &T_model_leds;
+	const std::vector<t_constellation_led_point> &model_leds;
 	const camera_model &params;
 
 public: // Methods
 	PnPOptimizeCostFunctor(uint32_t num_leds,
 	                       const std::vector<Eigen::Vector2f> &blob_positions,
-	                       const std::vector<Eigen::Vector3f> &T_model_leds,
+	                       const std::vector<t_constellation_led_point> &model_leds,
 	                       const camera_model &params)
-	    : num_leds(num_leds), blob_positions(blob_positions), T_model_leds(T_model_leds), params(params)
+	    : num_leds(num_leds), blob_positions(blob_positions), model_leds(model_leds), params(params)
 	{}
 
 	int
@@ -76,16 +76,15 @@ public: // Methods
 
 		for (uint32_t i = 0; i < this->num_leds; i++) {
 			const Eigen::Vector2<T> blob_position_2d = this->blob_positions[i].cast<T>();
-			const Eigen::Vector3<T> T_model_led = this->T_model_leds[i].cast<T>();
 
 			Eigen::Map<Eigen::Vector2<T>> residual(&residuals[i * kNumLedResiduals]);
 
-			computeLedResidual(this->params,     //
-			                   pose.translation, //
-			                   pose.rotation,    //
-			                   blob_position_2d, //
-			                   T_model_led,      //
-			                   residual);        //
+			computeLedResidual(this->params,        //
+			                   pose.translation,    //
+			                   pose.rotation,       //
+			                   blob_position_2d,    //
+			                   this->model_leds[i], //
+			                   residual);           //
 		}
 
 		return true;
@@ -100,9 +99,8 @@ pickLabelledBlobs(t_blob *blobs,
                   t_constellation_tracker_led_model *leds_model,
                   t_constellation_device_id_t device_id,
                   std::vector<Eigen::Vector2f> &points2d,
-                  std::vector<Eigen::Vector3f> &points3d,
+                  std::vector<t_constellation_led_point> &points3d,
                   std::vector<t_constellation_led_id_it> &led_ids,
-                  std::vector<Eigen::Vector3f> &normals3d,
                   std::vector<t_blob *> &inlier_blobs)
 {
 	uint64_t taken = 0;
@@ -136,7 +134,6 @@ pickLabelledBlobs(t_blob *blobs,
 	points2d.reserve(num_leds);
 	points3d.reserve(num_leds);
 	led_ids.reserve(num_leds);
-	normals3d.reserve(num_leds);
 	inlier_blobs.reserve(num_leds);
 
 	taken = 0;
@@ -173,9 +170,8 @@ pickLabelledBlobs(t_blob *blobs,
 
 		// We have a valid LED, add it to the optimization.
 		points2d.push_back({center.x, center.y});
-		points3d.push_back({led.position.x, led.position.y, led.position.z});
+		points3d.push_back(t_constellation_tracker_led_get_point(&led));
 		led_ids.push_back(led.id);
-		normals3d.push_back({led.normal.x, led.normal.y, led.normal.z});
 		inlier_blobs.push_back(&blobs[i]);
 
 		// Mark this LED as taken by this blob.
@@ -230,9 +226,8 @@ optimizePose(u_logging_level log_level,
              xrt_pose &out_pose)
 {
 	std::vector<Eigen::Vector2f> points2d;
-	std::vector<Eigen::Vector3f> points3d;
+	std::vector<t_constellation_led_point> points3d;
 	std::vector<t_constellation_led_id_it> led_ids;
-	std::vector<Eigen::Vector3f> normals3d;
 	std::vector<t_blob *> inlier_blobs;
 
 	uint32_t num_leds = pickLabelledBlobs(blobs,         //
@@ -242,7 +237,6 @@ optimizePose(u_logging_level log_level,
 	                                      points2d,      //
 	                                      points3d,      //
 	                                      led_ids,       //
-	                                      normals3d,     //
 	                                      inlier_blobs); //
 
 	// We can't do an optimization with so few LEDs.
@@ -262,7 +256,6 @@ optimizePose(u_logging_level log_level,
 		                          params,                //
 		                          inlier_blobs,          //
 		                          points3d,              //
-		                          normals3d,             //
 		                          ransac_inlier_indices, //
 		                          computed_ransac_pose); //
 		if (success) {
@@ -279,7 +272,7 @@ optimizePose(u_logging_level log_level,
 			// Update the points2d and points3d to only include the inliers from RANSAC.
 			std::vector<Eigen::Vector2f> inlier_points2d;
 			inlier_points2d.reserve(ransac_inlier_indices.size());
-			std::vector<Eigen::Vector3f> inlier_points3d;
+			std::vector<t_constellation_led_point> inlier_points3d;
 			inlier_points3d.reserve(ransac_inlier_indices.size());
 
 			for (size_t index : ransac_inlier_indices) {

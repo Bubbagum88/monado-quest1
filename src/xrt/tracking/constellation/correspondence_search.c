@@ -18,6 +18,7 @@
 
 #include "lambdatwist/lambdatwist_p3p.h"
 #include "correspondence_search.h"
+#include "led_lensing.h"
 #include "led_search_model.h"
 #include "image_point_sort.h"
 
@@ -108,13 +109,13 @@
 
 #if CHECK_ALL_PROJECTIONS
 static void
-project_led_point(struct xrt_vec3 *led_pos,
+project_led_point(const struct t_constellation_tracker_led *led,
                   struct xrt_pose *pose,
                   struct camera_model *calib,
                   struct xrt_vec2 *out_point)
 {
 	struct xrt_vec3 tmp;
-	math_pose_transform_point(pose, led_pos, &tmp);
+	led_lensing_transform_led(pose, led, &tmp);
 	t_camera_models_project(&calib->calib_pinhole, tmp.x, tmp.y, tmp.z, &out_point->x, &out_point->y);
 }
 #endif
@@ -353,7 +354,6 @@ check_led_against_model_subset(struct correspondence_search *cs,
 {
 	const struct t_constellation_search_model *model = mi->model;
 	double x[3][3];
-	struct xrt_vec3 *xcheck;
 	double *y1, *y2, *y3;
 	double Rs[4][9], Ts[4][3];
 
@@ -396,7 +396,6 @@ check_led_against_model_subset(struct correspondence_search *cs,
 		x[i][1] = model_leds[i]->position.y;
 		x[i][2] = model_leds[i]->position.z;
 	}
-	xcheck = &model_leds[3]->position;
 
 	// @todo It would be better if this spat out quaternions, then we wouldn't need to convert below
 	int valid = lambdatwist_p3p(y1, y2, y3, x[0], x[1], x[2], Rs, Ts);
@@ -494,7 +493,7 @@ check_led_against_model_subset(struct correspondence_search *cs,
 #if CHECK_ALL_PROJECTIONS
 			struct xrt_vec2 reprojected;
 
-			project_led_point(&model_leds[p]->position, &pose, cs->calib, &reprojected);
+			project_led_point(model_leds[p], &pose, cs->calib, &reprojected);
 			double xdiff = reprojected.x - blobs[p]->blob->center_undistorted.x;
 			double ydiff = reprojected.y - blobs[p]->blob->center_undistorted.y;
 
@@ -510,9 +509,8 @@ check_led_against_model_subset(struct correspondence_search *cs,
 			continue;
 		}
 
-		// Check against the 4th point to check the proposed P3P solution
-		math_quat_rotate_vec3(&pose.orientation, xcheck, &checkpos);
-		math_vec3_accum(&pose.position, &checkpos);
+		// Check against the 4th point to check the proposed P3P solution, where its blob should appear
+		led_lensing_transform_led(&pose, model_leds[3], &checkpos);
 		math_vec3_scalar_mul(1.0 / checkpos.z, &checkpos);
 
 		// Subtract projected point from undistorted 4th reference point to check error
@@ -555,8 +553,9 @@ check_led_against_model_subset(struct correspondence_search *cs,
 				         "         %f,%f,%f -> %f %f"
 				         "         %f,%f,%f -> %f %f",
 				         x[0][0], x[0][1], x[0][2], y1[0], y1[1], x[1][0], x[1][1], x[1][2], y2[0],
-				         y2[1], x[2][0], x[2][1], x[2][2], y3[0], y3[1], xcheck->x, xcheck->y,
-				         xcheck->z, checkblob.x, checkblob.y);
+				         y2[1], x[2][0], x[2][1], x[2][2], y3[0], y3[1], model_leds[3]->position.x,
+				         model_leds[3]->position.y, model_leds[3]->position.z, checkblob.x,
+				         checkblob.y);
 #endif
 			}
 		} else {

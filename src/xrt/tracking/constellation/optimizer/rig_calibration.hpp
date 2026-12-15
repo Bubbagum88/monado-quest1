@@ -61,7 +61,7 @@ public: // Fields
 	//! The 2D blob points
 	std::array<xrt_vec2, XRT_CONSTELLATION_MAX_LEDS_PER_DEVICE> points2d;
 	//! The 3D blob points, in the device's frame. Same order as @ref points2d.
-	std::array<xrt_vec3, XRT_CONSTELLATION_MAX_LEDS_PER_DEVICE> points3d;
+	std::array<t_constellation_led_point, XRT_CONSTELLATION_MAX_LEDS_PER_DEVICE> points3d;
 };
 
 struct DeviceSamples

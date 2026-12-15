@@ -17,6 +17,7 @@
 #include "tracking/t_camera_models.h"
 
 #include "pose_metrics.h"
+#include "led_lensing.h"
 
 #include <assert.h>
 #include <stdio.h>
@@ -165,7 +166,8 @@ project_led_points(struct t_constellation_tracker_led_model *led_model,
 	for (size_t i = 0; i < led_model->led_count; i++) {
 		struct xrt_vec3 *tmp = out_positions + i;
 
-		math_pose_transform_point(pose, &led_model->leds[i].position, tmp);
+		// Where the LED's blob centroid should appear
+		led_lensing_transform_led(pose, &led_model->leds[i], tmp);
 
 		// @note We're using the pinhole camera model since we're later comparing them to the blob
 		//       undistorted pixel coordinates

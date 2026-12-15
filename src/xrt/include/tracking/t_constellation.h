@@ -276,6 +276,39 @@ t_constellation_tracker_tracking_source_get_tracked_pose(
 }
 
 
+//! The most coefficients a @ref t_constellation_led_lensing can hold.
+#define T_CONSTELLATION_LED_LENSING_MAX_COEFFICIENTS (4)
+
+/*!
+ * How an LED's lens or housing shifts the apparent centre of its blob, as seen from off axis.
+ *
+ * With `u = min(1.2, 1 - cos(theta))`, where theta is the angle between the LED normal and the direction to the
+ * camera, the blob centroid moves away from the LED by `d = (((c[0] * u + c[1]) * u + c[2]) * u + ...) * u` metres,
+ * along the LED normal with its component along the view ray removed.
+ *
+ * Zero coefficients (the zero-initialized default) means no lensing.
+ */
+struct t_constellation_led_lensing
+{
+	//! The number of valid entries in @ref coefficients, 0 means no lensing.
+	uint32_t num_coefficients;
+	//! The polynomial coefficients, highest order first.
+	float coefficients[T_CONSTELLATION_LED_LENSING_MAX_COEFFICIENTS];
+};
+
+/*!
+ * An LED point, everything needed to project an LED into a camera.
+ */
+struct t_constellation_led_point
+{
+	//! The position of the LED in the model.
+	struct xrt_vec3 position;
+	//! The normal of the LED in the model, determines where it is facing.
+	struct xrt_vec3 normal;
+	//! The lensing model of the LED.
+	struct t_constellation_led_lensing lensing;
+};
+
 struct t_constellation_tracker_led
 {
 	//! The position of the LED in the model.
@@ -288,7 +321,25 @@ struct t_constellation_tracker_led
 	float visibility_angle;
 	//! A unique ID for this LED, which distinguishes it from all other LEDs.
 	t_constellation_led_id_it id;
+	//! How the LED's blob centroid shifts when seen off axis, zero for none.
+	struct t_constellation_led_lensing lensing;
 };
+
+/*!
+ * The projection-relevant parts of an LED.
+ *
+ * @public @memberof t_constellation_tracker_led
+ */
+static inline struct t_constellation_led_point
+t_constellation_tracker_led_get_point(const struct t_constellation_tracker_led *led)
+{
+	struct t_constellation_led_point point = {
+	    .position = led->position,
+	    .normal = led->normal,
+	    .lensing = led->lensing,
+	};
+	return point;
+}
 
 struct t_constellation_tracker_led_model_match_parameters
 {

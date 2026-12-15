@@ -87,7 +87,7 @@ struct DeviceObservation
 	//! 2D observations
 	std::array<xrt_vec2, XRT_CONSTELLATION_MAX_LEDS_PER_DEVICE> points2d;
 	//! 3D model correspondences
-	std::array<xrt_vec3, XRT_CONSTELLATION_MAX_LEDS_PER_DEVICE> points3d;
+	std::array<t_constellation_led_point, XRT_CONSTELLATION_MAX_LEDS_PER_DEVICE> points3d;
 
 	uint32_t num_points;
 };
@@ -457,7 +457,7 @@ struct SnapshotObservation
 
 	uint32_t num_points;
 	std::array<xrt_vec2, XRT_CONSTELLATION_MAX_LEDS_PER_DEVICE> points2d;
-	std::array<xrt_vec3, XRT_CONSTELLATION_MAX_LEDS_PER_DEVICE> points3d;
+	std::array<t_constellation_led_point, XRT_CONSTELLATION_MAX_LEDS_PER_DEVICE> points3d;
 };
 
 struct SnapshotKeyframe

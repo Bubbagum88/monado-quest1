@@ -27,6 +27,7 @@
 
 #include "pose_optimize.hpp"
 #include "math.hpp"
+#include "led_lensing.hpp"
 
 #include <cassert>
 #include <ceres/crs_matrix.h>
@@ -671,14 +672,12 @@ inline void
 project_led(const camera_model &params,
             const Eigen::Quaternion<T> &Q_cam_model,
             const Eigen::Vector3<T> &T_cam_model,
-            const Eigen::Vector3<T> &T_model_led,
+            const t_constellation_led_point &led,
             Eigen::Vector2<T> &out_projected_point,
             T *led_depth_m)
 {
-	// Rotate the point around the pose's local frame.
-	Eigen::Vector3<T> T_cam_led = Q_cam_model * T_model_led;
-	// Translate the point into the camera frame.
-	T_cam_led += T_cam_model;
+	// Move the LED into the camera frame, where its blob centroid appears.
+	const Eigen::Vector3<T> T_cam_led = transformLedPoint<T>(Q_cam_model, T_cam_model, led);
 
 	if (led_depth_m != nullptr) {
 		*led_depth_m = T_cam_led.z();
@@ -710,7 +709,7 @@ computeLedResidual(const camera_model &params,
                    const Eigen::Vector3<T> &T_cam_model,
                    const Eigen::Quaternion<T> &Q_cam_model,
                    const Eigen::Vector2<T> &blob_position_2d,
-                   const Eigen::Vector3<T> &T_model_led,
+                   const t_constellation_led_point &led,
                    Eigen::MatrixBase<Derived> &residual)
 {
 	Eigen::Vector2<T> predicted_point;
@@ -718,7 +717,7 @@ computeLedResidual(const camera_model &params,
 	project_led<T>(params,          //
 	               Q_cam_model,     //
 	               T_cam_model,     //
-	               T_model_led,     //
+	               led,             //
 	               predicted_point, //
 	               &led_depth);     //
 
@@ -805,7 +804,7 @@ private:
 struct CameraObservationLed
 {
 	xrt_vec2 point2d;
-	xrt_vec3 point3d;
+	t_constellation_led_point point3d;
 };
 
 //! The LEDs of an observation with `num_points`, `points2d` and `points3d`.
@@ -846,7 +845,6 @@ computeCameraObservationResiduals(const camera_model &params,
 		const CameraObservationLed &led = leds[i];
 
 		const Vector2<T> blob_position_2d(T(led.point2d.x), T(led.point2d.y));
-		const Vector3<T> T_model_led(T(led.point3d.x), T(led.point3d.y), T(led.point3d.z));
 
 		Map<Vector2<T>> residual(residuals + (i * kNumLedResiduals));
 		computeLedResidual<T>(                      //
@@ -854,7 +852,7 @@ computeCameraObservationResiduals(const camera_model &params,
 		    predicted_T_camera_model.translation(), //
 		    Q_cam_model,                            //
 		    blob_position_2d,                       //
-		    T_model_led,                            //
+		    led.point3d,                            //
 		    residual);                              //
 
 		residual /= T(kBlobPositionSigmaPixels);

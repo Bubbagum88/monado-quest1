@@ -517,7 +517,7 @@ RerunContext::logObservations(const SolveSnapshot &snapshot)
 		led_positions.reserve(observation.num_points);
 
 		for (uint32_t i = 0; i < observation.num_points; i++) {
-			const xrt_vec3 &T_model_led = observation.points3d[i];
+			const xrt_vec3 &T_model_led = observation.points3d[i].position;
 			xrt_vec3 T_world_led;
 			math_quat_rotate_vec3(&Tcv_world_model.orientation, &T_model_led, &T_world_led);
 			T_world_led = T_world_led + Tcv_world_model.position;

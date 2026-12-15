@@ -113,7 +113,8 @@ constructObservation(SensorFusion *fusion,
 				out_observation.points2d[out_observation.num_points] = blob.center_distorted;
 			}
 
-			out_observation.points3d[out_observation.num_points] = led_model->leds[led_idx].position;
+			out_observation.points3d[out_observation.num_points] =
+			    t_constellation_tracker_led_get_point(&led_model->leds[led_idx]);
 			out_observation.num_points += 1;
 		}
 	}

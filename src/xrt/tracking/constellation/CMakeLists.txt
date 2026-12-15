@@ -11,6 +11,8 @@ add_library(
 	correspondence_search.h
 	image_point_sort.cpp
 	image_point_sort.h
+	led_lensing.cpp
+	led_lensing.h
 	led_search_model.c
 	led_search_model.h
 	pose_metrics.c
@@ -37,6 +39,7 @@ add_library(
 	optimizer/imu_preintegration.hpp
 	optimizer/internal_math.cpp
 	optimizer/internal_math.hpp
+	optimizer/led_lensing.hpp
 	optimizer/math.hpp
 	optimizer/pose_optimize.cpp
 	optimizer/pose_optimize.hpp

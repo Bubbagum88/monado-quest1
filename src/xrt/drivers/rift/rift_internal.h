@@ -701,6 +701,8 @@ struct rift_touch_controller_led
 	float tight_angle_rad;
 	//! The lensing model to use for this specific LED, -1 means no lensing model.
 	int lensing_model;
+	//! The coefficients of @ref lensing_model, zero if there is none.
+	struct t_constellation_led_lensing lensing;
 };
 
 struct rift_touch_controller_calibration
