@@ -80,8 +80,8 @@ quest1_hmd(struct xrt_device *xdev)
  *
  */
 
-static const struct q1track_shm *
-map_shm(size_t *out_size)
+const struct q1track_shm *
+quest1_map_shm(size_t *out_size)
 {
 	const char *path = debug_get_option_quest1_shm();
 	int fd = open(path, O_RDONLY | O_CLOEXEC);
@@ -137,7 +137,7 @@ bool
 quest1_detect(void)
 {
 	size_t size;
-	const struct q1track_shm *shm = map_shm(&size);
+	const struct q1track_shm *shm = quest1_map_shm(&size);
 	if (shm == NULL) {
 		return false;
 	}
@@ -358,7 +358,7 @@ quest1_hmd_create(void)
 	struct quest1_hmd *h = U_DEVICE_ALLOCATE(struct quest1_hmd, flags, 1, 0);
 	h->log_level = debug_get_log_option_quest1_log();
 
-	h->shm = map_shm(&h->shm_size);
+	h->shm = quest1_map_shm(&h->shm_size);
 	if (h->shm == NULL) {
 		Q1_ERROR(h, "cannot map the pose daemon's shared memory (%s): is the daemon running?",
 		         debug_get_option_quest1_shm());

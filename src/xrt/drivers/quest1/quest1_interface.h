@@ -8,8 +8,10 @@
 
 #pragma once
 
+#include <stddef.h>
 #include "xrt/xrt_device.h"
 
+struct q1track_shm;
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -39,6 +41,25 @@ quest1_detect(void);
  */
 struct xrt_device *
 quest1_hmd_create(void);
+
+/*!
+ * Maps the daemon's shared-memory file read-only (NULL if absent or wrong magic/version). The caller
+ * munmaps it with the size written to out_size.
+ *
+ * @ingroup drv_quest1
+ */
+const struct q1track_shm *
+quest1_map_shm(size_t *out_size);
+
+/*!
+ * Creates one Touch controller (oculus/touch_controller) fed by the pose daemon. device_type is
+ * XRT_DEVICE_TYPE_LEFT_HAND_CONTROLLER or XRT_DEVICE_TYPE_RIGHT_HAND_CONTROLLER; the controller
+ * shares the head's tracking origin.
+ *
+ * @ingroup drv_quest1
+ */
+struct xrt_device *
+quest1_controller_create(struct xrt_device *head, enum xrt_device_type device_type);
 
 #ifdef __cplusplus
 }

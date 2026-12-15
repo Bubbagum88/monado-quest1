@@ -19,6 +19,8 @@
 
 #include "vk/vk_surface_info.h"
 
+#include "xrt/xrt_config_drivers.h"
+#include "xrt/xrt_config_os.h"
 #include "main/comp_compositor.h"
 #include "main/comp_target_swapchain.h"
 
@@ -46,7 +48,14 @@
  * probably want 3, but most compositors on Linux sets the minImageCount
  * to 3 anyways so we get what we want.
  */
+// On the Quest 1 (LineageOS) hello_xr ran at exactly 36 fps (every second vsync) with 2 images and FIFO at any GPU
+// clock: Android's BufferQueue only frees a buffer a vsync after the next one is latched, so 2 images stall the
+// loop. Android can not set the environment variable for the service, so the default is 3 there.
+#if defined(XRT_OS_ANDROID) && defined(XRT_BUILD_DRIVER_QUEST1)
+DEBUG_GET_ONCE_NUM_OPTION(preferred_at_least_image_count, "XRT_COMPOSITOR_PREFERRED_IMAGE_COUNT", 3)
+#else
 DEBUG_GET_ONCE_NUM_OPTION(preferred_at_least_image_count, "XRT_COMPOSITOR_PREFERRED_IMAGE_COUNT", 2)
+#endif
 DEBUG_GET_ONCE_BOOL_OPTION(use_present_wait, "XRT_COMPOSITOR_USE_PRESENT_WAIT", false)
 DEBUG_GET_ONCE_BOOL_OPTION(use_display_timing, "XRT_COMPOSITOR_USE_DISPLAY_TIMING", true)
 
@@ -834,6 +843,9 @@ comp_target_swapchain_create_images(struct comp_target *ct,
 
 	// Get the image count.
 	uint32_t image_count = select_image_count(cts, surface_caps, preferred_at_least_image_count);
+	COMP_INFO(ct->c, "Swapchain: %u images (surface min %u max %u, preferred %u), present mode %s", image_count,
+	          surface_caps.minImageCount, surface_caps.maxImageCount, preferred_at_least_image_count,
+	          vk_str_present_mode(cts->present_mode));
 
 	/*
 	 * VUID-VkSwapchainCreateInfoKHR-compositeAlpha-01280
