@@ -1,0 +1,8 @@
+# Example init service for LineageOS. Needs trackingservice, vrfocusserver and the ovrstub binder
+# services up first. Root: vrfocusserver only grants background tracking focus to uid 0.
+service q1posed /system/bin/q1posed serve 500
+    class late_start
+    user root
+    group root system
+    disabled
+    # start by hand while testing:  setprop ctl.start q1posed
