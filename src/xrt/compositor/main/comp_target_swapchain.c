@@ -827,18 +827,10 @@ comp_target_swapchain_create_images(struct comp_target *ct,
 	 * Non-failable selections.
 	 */
 
-	/*
-	 * The Quest 1 panel is mounted upside down and SurfaceFlinger rotates by ORIENTATION_180. If we ask for
-	 * preTransform == currentTransform (ROTATE_180) we tell the platform that the buffers are already rotated,
-	 * and Monado does not pre-rotate 180 degrees, so the whole view was upside down (isaac, 2026-12-15). Ask
-	 * for the identity so that SurfaceFlinger does the rotation.
-	 */
+	// Keep preTransform == currentTransform (ROTATE_180 on the Quest 1): asking for IDENTITY made every present
+	// return SUBOPTIMAL and crashed the swapchain re-creation (drop10). The quest1 driver pre-rotates its output
+	// by 180 degrees instead (quest1_hmd.c, hmd_compute_distortion and the swapped eye viewports).
 	VkSurfaceTransformFlagBitsKHR pre_transform = surface_caps.currentTransform;
-#if defined(XRT_OS_ANDROID) && defined(XRT_BUILD_DRIVER_QUEST1)
-	if ((surface_caps.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR) != 0) {
-		pre_transform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
-	}
-#endif
 	COMP_INFO(ct->c, "Surface transform: current 0x%x supported 0x%x, using preTransform 0x%x",
 	          (unsigned)surface_caps.currentTransform, (unsigned)surface_caps.supportedTransforms,
 	          (unsigned)pre_transform);

@@ -53,6 +53,9 @@
 //! Never extrapolate further than this from the daemon's sample.
 #define Q1_MAX_EXTRAPOLATE_NS (50 * U_TIME_1MS_IN_NS)
 
+//! The swapchain is created with preTransform ROTATE_180 (the display's own transform), which makes the
+//! platform expect a buffer rotated by 180 degrees: Monado only pre-rotates for 90/270, so the driver does it.
+DEBUG_GET_ONCE_BOOL_OPTION(quest1_flip_180, "QUEST1_FLIP_180", true)
 DEBUG_GET_ONCE_LOG_OPTION(quest1_log, "QUEST1_LOG", U_LOGGING_INFO)
 DEBUG_GET_ONCE_OPTION(quest1_shm, "QUEST1_TRACK_SHM", Q1TRACK_SHM_PATH)
 
@@ -290,6 +293,12 @@ hmd_compute_distortion(struct xrt_device *xdev, uint32_t view, float u, float v,
 {
 	const struct xrt_fov *fov = &xdev->hmd->distortion.fov[view];
 
+	// Output pixel (u, v) of the rotated buffer is pixel (1 - u, 1 - v) of the upright eye image.
+	if (debug_get_bool_option_quest1_flip_180()) {
+		u = 1.0f - u;
+		v = 1.0f - v;
+	}
+
 	// Point on this eye's panel relative to the lens centre, y up, in tan units at the centre.
 	float sx = view == 0 ? -1.0f : 1.0f;
 	float x = ((u - 0.5f) * Q1_PANEL_W_M + sx * Q1_LENS_TO_SCREEN_X) / Q1_METERS_PER_TAN_ANGLE;
@@ -314,8 +323,8 @@ setup_display(struct quest1_hmd *h)
 {
 	struct xrt_hmd_parts *hmd = h->base.hmd;
 
-	// One 2880x1600 screen. On LineageOS SurfaceFlinger rotates it (ORIENTATION_180 in the device
-	// tree), so the framebuffer is upright: left eye in the left half, no view rotation.
+	// One 2880x1600 screen. The display is ORIENTATION_180 in the device tree and the swapchain's
+	// preTransform is ROTATE_180, so the buffer is rendered rotated by 180 degrees (QUEST1_FLIP_180).
 	hmd->screens[0].w_pixels = 2 * Q1_PANEL_W;
 	hmd->screens[0].h_pixels = Q1_PANEL_H;
 	hmd->screens[0].nominal_frame_interval_ns = U_TIME_1S_IN_NS / Q1_REFRESH_HZ;
@@ -334,7 +343,9 @@ setup_display(struct quest1_hmd *h)
 		}
 		hmd->views[e].display.w_pixels = Q1_PANEL_W;
 		hmd->views[e].display.h_pixels = Q1_PANEL_H;
-		hmd->views[e].viewport.x_pixels = e == 0 ? 0 : Q1_PANEL_W;
+		// A buffer rotated by 180 degrees has the left eye in the right half.
+		bool flip = debug_get_bool_option_quest1_flip_180();
+		hmd->views[e].viewport.x_pixels = (e == 0) != flip ? 0 : Q1_PANEL_W;
 		hmd->views[e].viewport.y_pixels = 0;
 		hmd->views[e].viewport.w_pixels = Q1_PANEL_W;
 		hmd->views[e].viewport.h_pixels = Q1_PANEL_H;
