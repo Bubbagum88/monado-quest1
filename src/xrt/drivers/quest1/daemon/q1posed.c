@@ -63,7 +63,9 @@ typedef uint64_t (*hub_changed_fn)(void *self, uint64_t *token);
 typedef struct dev_array (*hub_enum_fn)(void *self);
 
 static void *head; // IHeadTracker v8
-static void *hub, *ctrls, *cinput;
+static void *hub, *ctrls, *cinput, *haptics;
+typedef uint64_t (*haptic_simple_fn)(void *self, uint64_t id, float amp);
+static struct q1track_haptics *hap;
 
 #define MAXDEV 4
 static struct
@@ -115,8 +117,11 @@ load_ossdk(void)
 	if ((create = (void *(*)(long))dlsym(lib, "createControllerInput"))) {
 		cinput = create(1);
 	}
+	if ((create = (void *(*)(long))dlsym(lib, "createHaptics"))) {
+		haptics = create(1);
+	}
 	// Not fatal: the head works without them.
-	fprintf(stderr, "q1posed: hub %p controllers %p input %p\n", hub, ctrls, cinput);
+	fprintf(stderr, "q1posed: hub %p controllers %p input %p haptics %p\n", hub, ctrls, cinput, haptics);
 	return 0;
 }
 
@@ -300,6 +305,52 @@ poll_controllers(int64_t t, struct q1track_controller cs[2])
 	}
 }
 
+static struct q1track_haptics *
+open_haptics(void)
+{
+	int fd = open(Q1TRACK_HAPTIC_PATH, O_RDWR | O_CREAT | O_CLOEXEC, 0666);
+	if (fd < 0 || ftruncate(fd, sizeof(struct q1track_haptics)) != 0) {
+		fprintf(stderr, "q1posed: %s: %s\n", Q1TRACK_HAPTIC_PATH, strerror(errno));
+		return NULL;
+	}
+	fchmod(fd, 0666); // the Monado service (an app uid) writes it
+	void *p = mmap(NULL, sizeof(struct q1track_haptics), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+	close(fd);
+	if (p == MAP_FAILED) {
+		return NULL;
+	}
+	struct q1track_haptics *h = p;
+	memset(h, 0, sizeof(*h));
+	__atomic_store_n(&h->magic, Q1TRACK_HAPTIC_MAGIC, __ATOMIC_RELEASE);
+	return h;
+}
+
+//! Same refresh logic as Quest1-SteamOS q1trackd send_haptics (amplitude re-sent every 40 ms while active).
+static void
+send_haptics(const struct q1track_controller cs[2], int64_t now)
+{
+	static uint32_t last_seq[2];
+	static int64_t last_sent[2];
+	if (!haptics || !hap) {
+		return;
+	}
+	for (int i = 0; i < 2; i++) {
+		if (!cs[i].id || !cs[i].connected) {
+			continue;
+		}
+		int active = hap->until_ns[i] > now && hap->amplitude[i] > 0.0f;
+		uint32_t seq = __atomic_load_n(&hap->seq[i], __ATOMIC_ACQUIRE);
+		if (seq != last_seq[i] || (active && now - last_sent[i] > 40000000LL) ||
+		    (!active && last_sent[i] && now - last_sent[i] > 60000000LL)) {
+			float a = active ? hap->amplitude[i] : 0.0f;
+			void **vt = *(void ***)haptics;
+			((haptic_simple_fn)vt[0])(haptics, cs[i].id, a);
+			last_seq[i] = seq;
+			last_sent[i] = active ? now : 0;
+		}
+	}
+}
+
 static struct q1track_shm *
 open_shm(void)
 {
@@ -394,6 +445,7 @@ main(int argc, char **argv)
 	if (!shm) {
 		return 1;
 	}
+	hap = open_haptics();
 	// Real-time for this thread only; libossdk's binder threads stay normal.
 	struct sched_param sp = {.sched_priority = 10};
 	if (sched_setscheduler(0, SCHED_FIFO, &sp) != 0) {
@@ -413,6 +465,7 @@ main(int argc, char **argv)
 		struct q1track_controller cs[2];
 		memset(cs, 0, sizeof(cs));
 		poll_controllers(t, cs);
+		send_haptics(cs, t);
 		float ipd = (n % hz == 0) ? get_ipd() : shm->ipd; // IPD changes slowly: ask once a second
 		__atomic_store_n(&shm->seq, shm->seq + 1, __ATOMIC_RELAXED); // odd: writing
 		__atomic_thread_fence(__ATOMIC_RELEASE);

@@ -10,7 +10,9 @@
  * 7 grip digital, 8 A/X, 9 A/X touch, 10 B/Y, 11 B/Y touch, 12 thumb prox, 16 thumbrest touch.
  * NOT yet checked against presses on a headset: the raw mask is logged when it changes.
  *
- * Haptics are not wired yet (the driver maps the file read-only).
+ * Haptics: written to /dev/q1track/haptics (Q1TRACK_HAPTIC_PATH), which the daemon sends to libossdk.
+ * Button mapping cross-checked with Quest1-SteamOS src/monado quest1_hmd.c lines ~749-755 (their working
+ * Meta-mode driver): left menu = bit 2, right Oculus = bit 1, stick touch = bit 12, trigger touch = bit 6.
  *
  * @ingroup drv_quest1
  */
@@ -32,9 +34,12 @@
 #include "quest1_interface.h"
 #include "quest1_track_shm.h"
 
+#include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <unistd.h>
 
 #define Q1_STALE_NS (100 * U_TIME_1MS_IN_NS)
 #define Q1_MAX_EXTRAPOLATE_NS (50 * U_TIME_1MS_IN_NS)
@@ -84,6 +89,7 @@ struct quest1_ctrl
 	int slot; // 0 left, 1 right
 	uint32_t last_buttons;
 	bool had_pose;
+	struct q1track_haptics *haptic; // NULL until the daemon's file can be opened
 };
 
 static struct quest1_ctrl *
@@ -118,6 +124,9 @@ ctrl_destroy(struct xrt_device *xdev)
 {
 	struct quest1_ctrl *c = ctrl_cast(xdev);
 	u_var_remove_root(c);
+	if (c->haptic != NULL) {
+		munmap(c->haptic, sizeof(*c->haptic));
+	}
 	if (c->shm != NULL) {
 		munmap((void *)c->shm, c->shm_size);
 	}
@@ -242,12 +251,49 @@ ctrl_get_tracked_pose(struct xrt_device *xdev,
 	return XRT_SUCCESS;
 }
 
+static struct q1track_haptics *
+open_haptics(void)
+{
+	int fd = open(Q1TRACK_HAPTIC_PATH, O_RDWR | O_CLOEXEC);
+	if (fd < 0) {
+		return NULL;
+	}
+	void *p = mmap(NULL, sizeof(struct q1track_haptics), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+	close(fd);
+	if (p == MAP_FAILED) {
+		return NULL;
+	}
+	struct q1track_haptics *h = p;
+	if (h->magic != Q1TRACK_HAPTIC_MAGIC) {
+		munmap(p, sizeof(*h));
+		return NULL;
+	}
+	return h;
+}
+
 static xrt_result_t
 ctrl_set_output(struct xrt_device *xdev, enum xrt_output_name name, const struct xrt_output_value *value)
 {
-	// Haptics are not wired to the daemon yet.
+	struct quest1_ctrl *c = ctrl_cast(xdev);
+	if (name != XRT_OUTPUT_NAME_TOUCH_HAPTIC) {
+		return XRT_SUCCESS;
+	}
+	if (c->haptic == NULL) {
+		c->haptic = open_haptics(); // the daemon may have started after us
+		if (c->haptic == NULL) {
+			return XRT_SUCCESS;
+		}
+	}
+	float amp = value->vibration.amplitude;
+	amp = amp < 0.0f ? 0.0f : (amp > 1.0f ? 1.0f : amp);
+	int64_t dur = value->vibration.duration_ns > 0 ? value->vibration.duration_ns : 20 * U_TIME_1MS_IN_NS;
+	c->haptic->amplitude[c->slot] = amp;
+	c->haptic->until_ns[c->slot] = os_monotonic_get_ns() + dur;
+	__atomic_thread_fence(__ATOMIC_RELEASE);
+	__atomic_fetch_add(&c->haptic->seq[c->slot], 1, __ATOMIC_RELEASE);
 	return XRT_SUCCESS;
 }
+
 
 struct xrt_device *
 quest1_controller_create(struct xrt_device *head, enum xrt_device_type device_type)
@@ -303,6 +349,7 @@ quest1_controller_create(struct xrt_device *head, enum xrt_device_type device_ty
 	NAME(IN_GRIP_POSE, GRIP_POSE);
 	NAME(IN_AIM_POSE, AIM_POSE);
 	c->base.outputs[0].name = XRT_OUTPUT_NAME_TOUCH_HAPTIC;
+	c->haptic = open_haptics();
 
 	u_var_add_root(c, c->base.str, true);
 	u_var_add_log_level(c, &c->log_level, "log_level");
