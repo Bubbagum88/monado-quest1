@@ -1,5 +1,7 @@
 # Monado - XR Runtime (XRT)
 
+> **This fork adds a Quest 1 / LineageOS port: see [QUEST1.md](QUEST1.md).**
+
 <!--
 Copyright 2018-2021, Collabora, Ltd.
 

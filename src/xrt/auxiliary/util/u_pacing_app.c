@@ -19,6 +19,9 @@
 #include "util/u_trace_marker.h"
 
 #include <stdio.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <string.h>
 #include <assert.h>
 
 DEBUG_GET_ONCE_LOG_OPTION(log_level, "U_PACING_APP_LOG", U_LOGGING_WARN)
@@ -617,6 +620,30 @@ pa_mark_delivered(struct u_pacing_app *upa, int64_t frame_id, int64_t when_ns, i
 	f->state = U_RT_DELIVERED;
 }
 
+/*!
+ * Frame-timing text for apps: /dev/q1track/frametimes (created 0666 by q1posed), one line per group,
+ * rewritten once a second, padded to fixed size. Groups: 0 = present, 1 = app, 2 = compositor.
+ */
+void
+u_q1_frame_stats_set(int group, const char *line)
+{
+	static char lines[3][200];
+	if (group < 0 || group > 2) {
+		return;
+	}
+	snprintf(lines[group], sizeof(lines[group]), "%s", line);
+	char buf[620];
+	int n = snprintf(buf, sizeof(buf), "%s\n%s\n%s\n", lines[0], lines[1], lines[2]);
+	int fd = open("/dev/q1track/frametimes", O_WRONLY | O_CLOEXEC);
+	if (fd >= 0) {
+		if (write(fd, buf, (size_t)n) < 0) {
+			// ignore
+		}
+		ftruncate(fd, n);
+		close(fd);
+	}
+}
+
 static void
 pa_mark_gpu_done(struct u_pacing_app *upa, int64_t frame_id, int64_t when_ns)
 {
@@ -661,6 +688,41 @@ pa_mark_gpu_done(struct u_pacing_app *upa, int64_t frame_id, int64_t when_ns)
 	    time_ns_to_ms_f(pa->app.cpu_time_ns), time_ns_to_ms_f(diff_cpu_ns),   //
 	    time_ns_to_ms_f(pa->app.draw_time_ns), time_ns_to_ms_f(diff_draw_ns), //
 	    time_ns_to_ms_f(pa->app.gpu_time_ns), time_ns_to_ms_f(diff_gpu_ns));  //
+
+	{
+		// Once a second: where the app's frame time goes (diagnostic for dropped frames).
+		static int64_t win_start, sum_cpu, sum_draw, sum_gpu, max_draw, max_gpu, max_cpu;
+		static uint32_t n, over_period;
+		int64_t period = f->predicted_display_period_ns;
+		sum_cpu += diff_cpu_ns;
+		sum_draw += diff_draw_ns;
+		sum_gpu += diff_gpu_ns;
+		max_cpu = diff_cpu_ns > max_cpu ? diff_cpu_ns : max_cpu;
+		max_draw = diff_draw_ns > max_draw ? diff_draw_ns : max_draw;
+		max_gpu = diff_gpu_ns > max_gpu ? diff_gpu_ns : max_gpu;
+		if (period > 0 && diff_draw_ns + diff_gpu_ns > period) {
+			over_period++;
+		}
+		n++;
+		if (win_start == 0) {
+			win_start = when_ns;
+		}
+		if (when_ns - win_start >= U_TIME_1S_IN_NS && n > 0) {
+			U_LOG_I("APP frames %u/s: wake->begin avg %.1f max %.1f ms | begin->delivered (app CPU) avg %.1f max %.1f ms | "
+			          "delivered->gpu done avg %.1f max %.1f ms | %u frames app cpu+gpu > period %.1f ms",
+			          n, time_ns_to_ms_f(sum_cpu / n), time_ns_to_ms_f(max_cpu), time_ns_to_ms_f(sum_draw / n),
+			          time_ns_to_ms_f(max_draw), time_ns_to_ms_f(sum_gpu / n), time_ns_to_ms_f(max_gpu), over_period,
+			          time_ns_to_ms_f(period));
+			char l[200];
+			snprintf(l, sizeof(l), "app frames=%u wake_begin_avg_ms=%.1f cpu_avg_ms=%.1f cpu_max_ms=%.1f gpu_avg_ms=%.1f gpu_max_ms=%.1f over_period=%u", n,
+			         time_ns_to_ms_f(sum_cpu / n), time_ns_to_ms_f(sum_draw / n), time_ns_to_ms_f(max_draw),
+			         time_ns_to_ms_f(sum_gpu / n), time_ns_to_ms_f(max_gpu), over_period);
+			u_q1_frame_stats_set(1, l);
+			sum_cpu = sum_draw = sum_gpu = max_cpu = max_draw = max_gpu = 0;
+			n = over_period = 0;
+			win_start = when_ns;
+		}
+	}
 
 	do_iir_filter(&pa->app.cpu_time_ns, IIR_ALPHA_LT, IIR_ALPHA_GT, diff_cpu_ns);
 	do_iir_filter(&pa->app.draw_time_ns, IIR_ALPHA_LT, IIR_ALPHA_GT, diff_draw_ns);

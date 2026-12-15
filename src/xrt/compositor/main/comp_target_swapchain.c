@@ -19,6 +19,8 @@
 
 #include "vk/vk_surface_info.h"
 
+#include "xrt/xrt_config_drivers.h"
+#include "xrt/xrt_config_os.h"
 #include "main/comp_compositor.h"
 #include "main/comp_target_swapchain.h"
 
@@ -46,7 +48,14 @@
  * probably want 3, but most compositors on Linux sets the minImageCount
  * to 3 anyways so we get what we want.
  */
+// On the Quest 1 (LineageOS) hello_xr ran at exactly 36 fps (every second vsync) with 2 images and FIFO at any GPU
+// clock: Android's BufferQueue only frees a buffer a vsync after the next one is latched, so 2 images stall the
+// loop. Android can not set the environment variable for the service, so the default is 3 there.
+#if defined(XRT_OS_ANDROID) && defined(XRT_BUILD_DRIVER_QUEST1)
+DEBUG_GET_ONCE_NUM_OPTION(preferred_at_least_image_count, "XRT_COMPOSITOR_PREFERRED_IMAGE_COUNT", 3)
+#else
 DEBUG_GET_ONCE_NUM_OPTION(preferred_at_least_image_count, "XRT_COMPOSITOR_PREFERRED_IMAGE_COUNT", 2)
+#endif
 DEBUG_GET_ONCE_BOOL_OPTION(use_present_wait, "XRT_COMPOSITOR_USE_PRESENT_WAIT", false)
 DEBUG_GET_ONCE_BOOL_OPTION(use_display_timing, "XRT_COMPOSITOR_USE_DISPLAY_TIMING", true)
 
@@ -818,11 +827,19 @@ comp_target_swapchain_create_images(struct comp_target *ct,
 	 * Non-failable selections.
 	 */
 
+	// Keep preTransform == currentTransform (ROTATE_180 on the Quest 1): asking for IDENTITY made every present
+	// return SUBOPTIMAL and crashed the swapchain re-creation (drop10). The quest1 driver pre-rotates its output
+	// by 180 degrees instead (quest1_hmd.c, hmd_compute_distortion and the swapped eye viewports).
+	VkSurfaceTransformFlagBitsKHR pre_transform = surface_caps.currentTransform;
+	COMP_INFO(ct->c, "Surface transform: current 0x%x supported 0x%x, using preTransform 0x%x",
+	          (unsigned)surface_caps.currentTransform, (unsigned)surface_caps.supportedTransforms,
+	          (unsigned)pre_transform);
+
 	// Get the extents of the swapchain.
 	VkExtent2D extent = select_extent(cts, surface_caps, create_info->extent);
 
-	if (surface_caps.currentTransform & VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR ||
-	    surface_caps.currentTransform & VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR) {
+	if (pre_transform & VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR ||
+	    pre_transform & VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR) {
 		COMP_DEBUG(ct->c, "Swapping width and height, since we are going to pre rotate");
 		uint32_t w2 = extent.width;
 		uint32_t h2 = extent.height;
@@ -834,6 +851,9 @@ comp_target_swapchain_create_images(struct comp_target *ct,
 
 	// Get the image count.
 	uint32_t image_count = select_image_count(cts, surface_caps, preferred_at_least_image_count);
+	COMP_INFO(ct->c, "Swapchain: %u images (surface min %u max %u, preferred %u), present mode %s", image_count,
+	          surface_caps.minImageCount, surface_caps.maxImageCount, preferred_at_least_image_count,
+	          vk_str_present_mode(cts->present_mode));
 
 	/*
 	 * VUID-VkSwapchainCreateInfoKHR-compositeAlpha-01280
@@ -870,7 +890,7 @@ comp_target_swapchain_create_images(struct comp_target *ct,
 	    .imageUsage = create_info->image_usage,
 	    .imageSharingMode = VK_SHARING_MODE_EXCLUSIVE,
 	    .queueFamilyIndexCount = 0,
-	    .preTransform = surface_caps.currentTransform,
+	    .preTransform = pre_transform,
 	    .compositeAlpha = composite_alpha,
 	    .presentMode = cts->present_mode,
 	    .clipped = VK_TRUE,
@@ -910,7 +930,7 @@ comp_target_swapchain_create_images(struct comp_target *ct,
 	cts->base.height = extent.height;
 	cts->base.format = cts->surface.format.format;
 	cts->base.final_layout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
-	cts->base.surface_transform = surface_caps.currentTransform;
+	cts->base.surface_transform = pre_transform;
 	cts->base.present_load_op = VK_ATTACHMENT_LOAD_OP_CLEAR;
 
 #ifdef VK_KHR_shared_presentable_image
@@ -1081,6 +1101,39 @@ comp_target_swapchain_present(struct comp_target *ct,
 	VkResult ret = vk->vkQueuePresentKHR(present_queue->queue, &present_info);
 	vk_queue_unlock(present_queue);
 
+	{
+		// Frame counter: once a second, present rate and how many intervals were longer than 1.5 refreshes.
+		static int64_t last_present_ns, window_start_ns, worst_ns;
+		static uint32_t frames, slipped;
+		int64_t now = os_monotonic_get_ns();
+		if (last_present_ns != 0) {
+			int64_t d = now - last_present_ns;
+			if (d > 20 * U_TIME_1MS_IN_NS) {
+				slipped++;
+			}
+			if (d > worst_ns) {
+				worst_ns = d;
+			}
+		}
+		last_present_ns = now;
+		frames++;
+		if (window_start_ns == 0) {
+			window_start_ns = now;
+		}
+		if (now - window_start_ns >= U_TIME_1S_IN_NS) {
+			COMP_INFO(cts->base.c, "FPS: %.1f presents/s, %u slipped (>20 ms), worst interval %.1f ms",
+			          (double)frames * 1e9 / (double)(now - window_start_ns), slipped,
+			          (double)worst_ns / 1e6);
+			char l[200];
+			snprintf(l, sizeof(l), "present fps=%.1f slipped=%u worst_ms=%.1f",
+			         (double)frames * 1e9 / (double)(now - window_start_ns), slipped, (double)worst_ns / 1e6);
+			u_q1_frame_stats_set(0, l);
+			frames = 0;
+			slipped = 0;
+			worst_ns = 0;
+			window_start_ns = now;
+		}
+	}
 
 #ifdef VK_EXT_display_control
 	if (cts->vblank.thread_running) {

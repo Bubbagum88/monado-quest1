@@ -41,7 +41,42 @@ struct head_state
 typedef struct head_state (*head_get_state_fn)(void *self, const int64_t *t);
 typedef uint64_t (*head_get_ipd_fn)(void *self);
 
+/*
+ * Controllers (Quest1-SteamOS q1trackd.c, MIT; docs/tracking-ipc.md 2.4, 3.3, 3.4): InputHub v1 lists
+ * the devices (0xB8-byte entries: id +0, type +8, handedness +0x10), Controllers v6 gives poses,
+ * ControllerInput v1 buttons. Unverified by us on a headset.
+ */
+struct big_state
+{
+	_Alignas(16) uint8_t b[0x100];
+};
+struct dev_array
+{
+	void *data;
+	uint64_t count;
+	uint8_t rest[48];
+};
+typedef struct big_state (*ctrl_get_state_fn)(void *self, uint64_t id, int64_t t);
+typedef struct big_state (*cin_get_buttons_fn)(void *self, uint64_t id);
+typedef uint64_t (*cin_get_touchpad_fn)(void *self, uint64_t id);
+typedef uint64_t (*hub_changed_fn)(void *self, uint64_t *token);
+typedef struct dev_array (*hub_enum_fn)(void *self);
+
 static void *head; // IHeadTracker v8
+static void *hub, *ctrls, *cinput, *haptics;
+typedef uint64_t (*haptic_simple_fn)(void *self, uint64_t id, float amp);
+static struct q1track_haptics *hap;
+
+#define MAXDEV 4
+static struct
+{
+	uint64_t id;
+	uint32_t type, hand;
+} devs[MAXDEV];
+static int ndevs;
+//! libossdk handedness values (Quest1-SteamOS: 1 left, 2 right); printed at discovery to confirm.
+static uint32_t HAND_LEFT = 1, HAND_RIGHT = 2;
+static int g_raw; //!< print mode: dump the raw button slots
 
 static int64_t
 now_ns(void)
@@ -72,6 +107,21 @@ load_ossdk(void)
 		fprintf(stderr, "q1posed: createHeadTracker(8) failed\n");
 		return -1;
 	}
+	void *(*create)(long);
+	if ((create = (void *(*)(long))dlsym(lib, "createInputHub"))) {
+		hub = create(1);
+	}
+	if ((create = (void *(*)(long))dlsym(lib, "createControllers"))) {
+		ctrls = create(6);
+	}
+	if ((create = (void *(*)(long))dlsym(lib, "createControllerInput"))) {
+		cinput = create(1);
+	}
+	if ((create = (void *(*)(long))dlsym(lib, "createHaptics"))) {
+		haptics = create(1);
+	}
+	// Not fatal: the head works without them.
+	fprintf(stderr, "q1posed: hub %p controllers %p input %p haptics %p\n", hub, ctrls, cinput, haptics);
 	return 0;
 }
 
@@ -107,6 +157,198 @@ get_ipd(void)
 	uint32_t bits = (uint32_t)r;
 	memcpy(&ipd, &bits, 4);
 	return (r >> 32) & 0xff ? ipd : 0.0f;
+}
+
+
+static void
+refresh_devices(int force)
+{
+	static uint64_t token;
+	if (!hub) {
+		return;
+	}
+	void **vt = *(void ***)hub;
+	if (!((hub_changed_fn)vt[0])(hub, &token) && !force) {
+		return;
+	}
+	struct dev_array a = ((hub_enum_fn)vt[1])(hub);
+	ndevs = 0;
+	for (uint64_t i = 0; a.data && i < a.count && ndevs < MAXDEV; i++) {
+		const uint8_t *e = (const uint8_t *)a.data + i * 0xB8;
+		memcpy(&devs[ndevs].id, e, 8);
+		memcpy(&devs[ndevs].type, e + 0x08, 4);
+		memcpy(&devs[ndevs].hand, e + 0x10, 4);
+		fprintf(stderr, "q1posed: device %016llx type %u handedness %u\n", (unsigned long long)devs[ndevs].id,
+		        devs[ndevs].type, devs[ndevs].hand);
+		ndevs++;
+	}
+}
+
+static void
+get_ctrl_pose(uint64_t id, int64_t t, struct q1track_pose *out)
+{
+	void **vt = *(void ***)ctrls;
+	struct big_state s;
+	memset(&s, 0, sizeof(s));
+	s = ((ctrl_get_state_fn)vt[0])(ctrls, id, t);
+	memset(out, 0, sizeof(*out));
+	if (!s.b[0x98] || !s.b[0x00]) {
+		return;
+	}
+	out->valid = 1;
+	memcpy(&out->status, s.b + 0x04, 4);
+	memcpy(out->orientation, s.b + 0x10, 16);
+	memcpy(out->position, s.b + 0x20, 12);
+	memcpy(out->angular_velocity, s.b + 0x2c, 12);
+	memcpy(out->linear_velocity, s.b + 0x38, 12);
+	memcpy(out->angular_acceleration, s.b + 0x44, 12);
+	memcpy(out->linear_acceleration, s.b + 0x50, 12);
+	memcpy(&out->sample_ns, s.b + 0x60, 8);
+	memcpy(&out->predicted_ns, s.b + 0x68, 8);
+}
+
+static void
+get_ctrl(uint64_t id, int64_t t, struct q1track_controller *c)
+{
+	memset(c, 0, sizeof(*c));
+	c->id = id;
+	c->battery = -1.0f;
+	get_ctrl_pose(id, t, &c->pose);
+	c->connected = c->pose.valid;
+	if (!cinput) {
+		return;
+	}
+	void **vt = *(void ***)cinput;
+	struct big_state s;
+	memset(&s, 0, sizeof(s));
+	s = ((cin_get_buttons_fn)vt[1])(cinput, id);
+	if (!s.b[0x98]) {
+		return;
+	}
+	c->connected = 1;
+	for (int k = 0; k < 18; k++) {
+		if (s.b[k * 8] & 1) {
+			c->buttons |= 1u << k;
+		}
+	}
+	memcpy(&c->trigger, s.b + 0x90, 4);
+	memcpy(&c->grip, s.b + 0x94, 4);
+	if (g_raw) {
+		printf("  raw slots:");
+		for (int k = 0; k < 18; k++) {
+			printf(" %02x", s.b[k * 8]);
+		}
+		printf(" | analog +0x90 %02x%02x%02x%02x +0x94 %02x%02x%02x%02x\n", s.b[0x90], s.b[0x91], s.b[0x92],
+		       s.b[0x93], s.b[0x94], s.b[0x95], s.b[0x96], s.b[0x97]);
+	}
+
+	// Stick position (Quest1-SteamOS): touchpad state x/y are u16 over the ButtonProperties max.
+	// Held for up to 100 ms when the controller gives no reading, so a lost sample is not a jump to 0.
+	static struct
+	{
+		uint64_t id;
+		float x, y;
+		int64_t t;
+	} last[2];
+	int slot = last[0].id == id || !last[0].id ? 0 : 1;
+	last[slot].id = id;
+	uint64_t tp = ((cin_get_touchpad_fn)vt[2])(cinput, id);
+	static int maxx, maxy;
+	if (((tp >> 48) & 0xff) != 0 && !maxx) {
+		struct big_state pr;
+		memset(&pr, 0, sizeof(pr));
+		pr = ((cin_get_buttons_fn)vt[0])(cinput, id);
+		if (pr.b[0x14]) {
+			memcpy(&maxx, pr.b, 4);
+			memcpy(&maxy, pr.b + 4, 4);
+			fprintf(stderr, "q1posed: stick range %d x %d\n", maxx, maxy);
+		}
+	}
+	if (((tp >> 48) & 0xff) != 0 && maxx > 0 && maxy > 0) {
+		uint16_t x = (uint16_t)(tp >> 16), y = (uint16_t)(tp >> 32);
+		last[slot].x = c->stick_x = ((float)x / maxx - 0.5f) * 2.0f;
+		last[slot].y = c->stick_y = ((float)y / maxy - 0.5f) * -2.0f;
+		last[slot].t = t;
+	} else if (t - last[slot].t <= 100000000LL) {
+		c->stick_x = last[slot].x;
+		c->stick_y = last[slot].y;
+	}
+}
+
+//! Both controller slots; a controller that lost power keeps its last buttons in libossdk, so a
+//! pose gap over 0.3 s means "not connected" and clears the inputs (as Quest1-SteamOS does).
+static void
+poll_controllers(int64_t t, struct q1track_controller cs[2])
+{
+	static int64_t last_dev, last_valid[2];
+	if (!ctrls || !hub) {
+		return;
+	}
+	if (t - last_dev > 500000000LL) {
+		refresh_devices(0);
+		last_dev = t;
+	}
+	for (int i = 0; i < ndevs; i++) {
+		int slot = devs[i].hand == HAND_LEFT ? 0 : devs[i].hand == HAND_RIGHT ? 1 : -1;
+		if (slot < 0) {
+			continue;
+		}
+		get_ctrl(devs[i].id, t, &cs[slot]);
+		if (cs[slot].pose.valid) {
+			last_valid[slot] = t;
+		}
+		cs[slot].connected = last_valid[slot] != 0 && t - last_valid[slot] <= 300000000LL;
+		if (!cs[slot].connected) {
+			cs[slot].buttons = 0;
+			cs[slot].trigger = cs[slot].grip = cs[slot].stick_x = cs[slot].stick_y = 0.0f;
+		}
+	}
+}
+
+static struct q1track_haptics *
+open_haptics(void)
+{
+	int fd = open(Q1TRACK_HAPTIC_PATH, O_RDWR | O_CREAT | O_CLOEXEC, 0666);
+	if (fd < 0 || ftruncate(fd, sizeof(struct q1track_haptics)) != 0) {
+		fprintf(stderr, "q1posed: %s: %s\n", Q1TRACK_HAPTIC_PATH, strerror(errno));
+		return NULL;
+	}
+	fchmod(fd, 0666); // the Monado service (an app uid) writes it
+	void *p = mmap(NULL, sizeof(struct q1track_haptics), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+	close(fd);
+	if (p == MAP_FAILED) {
+		return NULL;
+	}
+	struct q1track_haptics *h = p;
+	memset(h, 0, sizeof(*h));
+	__atomic_store_n(&h->magic, Q1TRACK_HAPTIC_MAGIC, __ATOMIC_RELEASE);
+	return h;
+}
+
+//! Same refresh logic as Quest1-SteamOS q1trackd send_haptics (amplitude re-sent every 40 ms while active).
+static void
+send_haptics(const struct q1track_controller cs[2], int64_t now)
+{
+	static uint32_t last_seq[2];
+	static int64_t last_sent[2];
+	if (!haptics || !hap) {
+		return;
+	}
+	for (int i = 0; i < 2; i++) {
+		if (!cs[i].id || !cs[i].connected) {
+			continue;
+		}
+		int active = hap->until_ns[i] > now && hap->amplitude[i] > 0.0f;
+		uint32_t seq = __atomic_load_n(&hap->seq[i], __ATOMIC_ACQUIRE);
+		if (seq != last_seq[i] || (active && now - last_sent[i] > 40000000LL) ||
+		    (!active && last_sent[i] && now - last_sent[i] > 60000000LL)) {
+			float a = active ? hap->amplitude[i] : 0.0f;
+			void **vt = *(void ***)haptics;
+			((haptic_simple_fn)vt[0])(haptics, cs[i].id, a);
+			last_seq[i] = seq;
+			last_sent[i] = active ? now : 0;
+		}
+	}
 }
 
 static struct q1track_shm *
@@ -171,6 +413,20 @@ main(int argc, char **argv)
 			printf("valid=%u status=0x%x q=(%.3f %.3f %.3f %.3f) p=(%.3f %.3f %.3f)\n", p.valid, p.status,
 			       p.orientation[0], p.orientation[1], p.orientation[2], p.orientation[3], p.position[0],
 			       p.position[1], p.position[2]);
+			struct q1track_controller cs[2];
+			memset(cs, 0, sizeof(cs));
+			g_raw = 1;
+			poll_controllers(now_ns(), cs);
+			for (int k = 0; k < 2; k++) {
+				if (cs[k].id) {
+					printf("%s id=%016llx conn=%u buttons=0x%05x trig=%.2f grip=%.2f stick=(%.2f %.2f) "
+					       "pose valid=%u status=0x%x p=(%.3f %.3f %.3f)\n",
+					       k ? "R" : "L", (unsigned long long)cs[k].id, cs[k].connected, cs[k].buttons,
+					       cs[k].trigger, cs[k].grip, cs[k].stick_x, cs[k].stick_y, cs[k].pose.valid,
+					       cs[k].pose.status, cs[k].pose.position[0], cs[k].pose.position[1],
+					       cs[k].pose.position[2]);
+				}
+			}
 			fflush(stdout);
 			usleep(1000000 / hz);
 		}
@@ -189,6 +445,15 @@ main(int argc, char **argv)
 	if (!shm) {
 		return 1;
 	}
+	hap = open_haptics();
+	{
+		// World-readable frame-timing text file the Monado service rewrites once a second (apps may read it).
+		int sfd = open("/dev/q1track/frametimes", O_RDWR | O_CREAT | O_CLOEXEC, 0666);
+		if (sfd >= 0) {
+			fchmod(sfd, 0666);
+			close(sfd);
+		}
+	}
 	// Real-time for this thread only; libossdk's binder threads stay normal.
 	struct sched_param sp = {.sched_priority = 10};
 	if (sched_setscheduler(0, SCHED_FIFO, &sp) != 0) {
@@ -205,18 +470,23 @@ main(int argc, char **argv)
 		int64_t t = now_ns();
 		struct q1track_pose p;
 		get_head(t, &p);
+		struct q1track_controller cs[2];
+		memset(cs, 0, sizeof(cs));
+		poll_controllers(t, cs);
+		send_haptics(cs, t);
 		float ipd = (n % hz == 0) ? get_ipd() : shm->ipd; // IPD changes slowly: ask once a second
 		__atomic_store_n(&shm->seq, shm->seq + 1, __ATOMIC_RELAXED); // odd: writing
 		__atomic_thread_fence(__ATOMIC_RELEASE);
 		shm->head = p;
+		memcpy((void *)shm->controller, cs, sizeof(cs));
 		shm->ipd = ipd;
 		shm->update_ns = t;
 		shm->updates = ++n;
 		__atomic_store_n(&shm->seq, shm->seq + 1, __ATOMIC_RELEASE); // even: done
 		if (t - last_log > 5000000000LL) {
 			last_log = t;
-			fprintf(stderr, "q1posed: %llu updates, head valid=%u status=0x%x\n", (unsigned long long)n,
-			        p.valid, p.status);
+			fprintf(stderr, "q1posed: %llu updates, head valid=%u status=0x%x, ctrl L conn=%u R conn=%u\n",
+			        (unsigned long long)n, p.valid, p.status, cs[0].connected, cs[1].connected);
 		}
 	}
 }
