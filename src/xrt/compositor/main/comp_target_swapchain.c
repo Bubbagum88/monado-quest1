@@ -827,11 +827,27 @@ comp_target_swapchain_create_images(struct comp_target *ct,
 	 * Non-failable selections.
 	 */
 
+	/*
+	 * The Quest 1 panel is mounted upside down and SurfaceFlinger rotates by ORIENTATION_180. If we ask for
+	 * preTransform == currentTransform (ROTATE_180) we tell the platform that the buffers are already rotated,
+	 * and Monado does not pre-rotate 180 degrees, so the whole view was upside down (isaac, 2026-12-15). Ask
+	 * for the identity so that SurfaceFlinger does the rotation.
+	 */
+	VkSurfaceTransformFlagBitsKHR pre_transform = surface_caps.currentTransform;
+#if defined(XRT_OS_ANDROID) && defined(XRT_BUILD_DRIVER_QUEST1)
+	if ((surface_caps.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR) != 0) {
+		pre_transform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+	}
+#endif
+	COMP_INFO(ct->c, "Surface transform: current 0x%x supported 0x%x, using preTransform 0x%x",
+	          (unsigned)surface_caps.currentTransform, (unsigned)surface_caps.supportedTransforms,
+	          (unsigned)pre_transform);
+
 	// Get the extents of the swapchain.
 	VkExtent2D extent = select_extent(cts, surface_caps, create_info->extent);
 
-	if (surface_caps.currentTransform & VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR ||
-	    surface_caps.currentTransform & VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR) {
+	if (pre_transform & VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR ||
+	    pre_transform & VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR) {
 		COMP_DEBUG(ct->c, "Swapping width and height, since we are going to pre rotate");
 		uint32_t w2 = extent.width;
 		uint32_t h2 = extent.height;
@@ -882,7 +898,7 @@ comp_target_swapchain_create_images(struct comp_target *ct,
 	    .imageUsage = create_info->image_usage,
 	    .imageSharingMode = VK_SHARING_MODE_EXCLUSIVE,
 	    .queueFamilyIndexCount = 0,
-	    .preTransform = surface_caps.currentTransform,
+	    .preTransform = pre_transform,
 	    .compositeAlpha = composite_alpha,
 	    .presentMode = cts->present_mode,
 	    .clipped = VK_TRUE,
@@ -922,7 +938,7 @@ comp_target_swapchain_create_images(struct comp_target *ct,
 	cts->base.height = extent.height;
 	cts->base.format = cts->surface.format.format;
 	cts->base.final_layout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
-	cts->base.surface_transform = surface_caps.currentTransform;
+	cts->base.surface_transform = pre_transform;
 	cts->base.present_load_op = VK_ATTACHMENT_LOAD_OP_CLEAR;
 
 #ifdef VK_KHR_shared_presentable_image
