@@ -46,6 +46,33 @@ resolve_xdev(xrt_system_devices *xsysd, xrt_device_id id)
 	return nullptr;
 }
 
+/*!
+ * Get the index of the given tracking origin in the info's tracking origin
+ * list, adding it first if it is not yet there. Devices can share a tracking
+ * origin, so the list is deduplicated by ID.
+ */
+static uint32_t
+get_or_add_tracking_origin(xrt_io_cache_info *info, const xrt_tracking_origin *xto)
+{
+	for (uint32_t i = 0; i < info->tracking_origin_count; i++) {
+		if (info->tracking_origins[i].id.val == xto->id.val) {
+			return i;
+		}
+	}
+
+	// There can't be more unique tracking origins than there are devices.
+	assert(info->tracking_origin_count < XRT_SYSTEM_MAX_DEVICES);
+
+	const uint32_t index = info->tracking_origin_count++;
+	xrt_io_cache_tracking_origin *origin = &info->tracking_origins[index];
+
+	origin->id = xto->id;
+	origin->type = xto->type;
+	snprintf(origin->name, sizeof(origin->name), "%s", xto->name);
+
+	return index;
+}
+
 static xrt_result_t
 create_io_cache(xrt_system_devices *xsysd, xrt_space_overseer *xso, xrt_io_cache **out_xic)
 {
@@ -69,6 +96,23 @@ create_io_cache(xrt_system_devices *xsysd, xrt_space_overseer *xso, xrt_io_cache
 IoCache::IoCache(xrt_system_devices *xsysd, xrt_space_overseer *xso) : mSystemDevices(xsysd), mXso(xso) {}
 
 xrt_result_t
+IoCache::getGenerationId(uint64_t *out_generation_id)
+{
+	assert(out_generation_id != nullptr);
+
+	xrt_system_roles roles = XRT_SYSTEM_ROLES_INIT;
+	xrt_result_t xret = xrt_system_devices_get_roles(mSystemDevices, &roles);
+	if (xret != XRT_SUCCESS) {
+		BIC_WARN("Failed to get device roles: %i", xret);
+		return xret;
+	}
+
+	*out_generation_id = roles.generation_id;
+
+	return XRT_SUCCESS;
+}
+
+xrt_result_t
 IoCache::getInfo(xrt_io_cache_info *out_info)
 {
 	assert(out_info != nullptr);
@@ -78,6 +122,8 @@ IoCache::getInfo(xrt_io_cache_info *out_info)
 	    .generation_id = 0,
 	    .devices = {},
 	    .device_count = 0,
+	    .tracking_origins = {},
+	    .tracking_origin_count = 0,
 	    .input_count = 0,
 	    .output_count = 0,
 	    .head = -1,
@@ -109,12 +155,17 @@ IoCache::getInfo(xrt_io_cache_info *out_info)
 
 		dev->id = xdev->id;
 		dev->name = xdev->name;
+		dev->type = xdev->device_type;
 		snprintf(dev->str, sizeof(dev->str), "%s", xdev->str);
+		snprintf(dev->serial, sizeof(dev->serial), "%s", xdev->serial);
 
 		dev->first_input = total_inputs;
 		dev->input_count = (uint32_t)xdev->input_count;
 		dev->first_output = total_outputs;
 		dev->output_count = (uint32_t)xdev->output_count;
+
+		assert(xdev->tracking_origin != nullptr);
+		dev->tracking_origin = get_or_add_tracking_origin(out_info, xdev->tracking_origin);
 
 		total_inputs += dev->input_count;
 		total_outputs += dev->output_count;

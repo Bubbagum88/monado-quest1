@@ -23,7 +23,7 @@
 
 #include "xrt/xrt_defines.h"
 
-#include "xrt/xrt_system.h"
+#include "xrt/xrt_limits.h"
 
 #ifdef __cplusplus
 extern "C" {

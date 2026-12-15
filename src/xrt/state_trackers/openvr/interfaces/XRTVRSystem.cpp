@@ -40,17 +40,14 @@ XRTVRSystem_026::GetRecommendedRenderTargetSize(uint32_t *pnWidth, uint32_t *pnH
 	// Get the head device
 	auto maybe_device = this->core->devices->getDevice(vr::k_unTrackedDeviceIndex_Hmd);
 	if (!maybe_device) {
-		OPENVR_LOG_ERROR(logger, "GetProjectionRaw: HMD device not found");
-		XRT_DEBUGBREAK();
+		OPENVR_LOG_TRACE(logger, "GetProjectionRaw: HMD device not found, using backup.");
 
-		// We're in a bad situation, pick something that will prevent a crash/invalid memory stuff.
+		// No head device, 0x0 size will cause crashes so let's pick something reasonable
 		*pnWidth = 1024;
 		*pnHeight = 1024;
 
 		return;
 	}
-
-	auto xdev = (*maybe_device)->xdev;
 
 	// We unconditionally use view zero, since OpenVR doesn't support per-eye render target sizes.
 	xrt_recommended_view_config recommended_view_config;
@@ -76,8 +73,10 @@ XRTVRSystem_026::GetRecommendedRenderTargetSize(uint32_t *pnWidth, uint32_t *pnH
 		OPENVR_LOG_ERROR_XRET(logger, "Failed to get view configuration, this is likely fatal, using backup.",
 		                      xret);
 
-		*pnWidth = xdev->hmd->views[0].display.w_pixels;
-		*pnHeight = xdev->hmd->views[0].display.h_pixels;
+		// Low but reasonable number to keep apps from crashing.
+		*pnWidth = 1024;
+		*pnHeight = 1024;
+
 		return;
 	}
 
@@ -442,7 +441,7 @@ XRTVRSystem_026::GetTrackedDeviceClass(vr::TrackedDeviceIndex_t unDeviceIndex)
 		return vr::ETrackedDeviceClass::TrackedDeviceClass_Invalid;
 	}
 
-	return (*maybe_device)->tracked_class;
+	return maybe_device->tracked_class;
 }
 
 bool

@@ -48,4 +48,10 @@ xrtMatrix4x4ToHmdMatrix34(const xrt_matrix_4x4 &mat, vr::HmdMatrix34_t &openvr_m
 void
 hmdMatrix34Identity(vr::HmdMatrix34_t &mat);
 
+static inline vr::HmdVector3_t
+xrtVec3ToHmdVector3(const xrt_vec3 &vec3)
+{
+	return {vec3.x, vec3.y, vec3.z};
+}
+
 }; // namespace xrt::state_trackers::openvr
