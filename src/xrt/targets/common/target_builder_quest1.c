@@ -34,6 +34,8 @@ quest1_estimate_system(struct xrt_builder *xb,
 {
 	if (quest1_detect()) {
 		estimate->certain.head = true;
+		estimate->certain.left = true;
+		estimate->certain.right = true;
 		estimate->priority = 50;
 	}
 	return XRT_SUCCESS;
@@ -54,6 +56,18 @@ quest1_open_system_impl(struct xrt_builder *xb,
 	}
 	xsysd->static_xdevs[xsysd->static_xdev_count++] = head;
 	tbo->head = head;
+
+	// Both Touch controllers are always offered; they report "not tracked" until trackingservice has them.
+	struct xrt_device *left = quest1_controller_create(head, XRT_DEVICE_TYPE_LEFT_HAND_CONTROLLER);
+	struct xrt_device *right = quest1_controller_create(head, XRT_DEVICE_TYPE_RIGHT_HAND_CONTROLLER);
+	if (left != NULL) {
+		xsysd->static_xdevs[xsysd->static_xdev_count++] = left;
+		tbo->left = left;
+	}
+	if (right != NULL) {
+		xsysd->static_xdevs[xsysd->static_xdev_count++] = right;
+		tbo->right = right;
+	}
 	return XRT_SUCCESS;
 }
 

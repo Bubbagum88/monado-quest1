@@ -72,3 +72,20 @@ struct q1track_shm
 	float haptic_amplitude[2];
 	int64_t haptic_until_ns[2];
 };
+
+/*
+ * Haptic requests: Monado's service is not root and the pose file is read-only for it, so haptics
+ * go through this small separate file (mode 0666, created by the daemon). The driver writes amplitude
+ * and until-time, then increments seq; the daemon sends libossdk setSimpleHaptics(id, amp) every
+ * <= 40 ms while active and 0 once finished (the controller expects a refresh every <= 50 ms).
+ */
+#define Q1TRACK_HAPTIC_PATH "/dev/q1track/haptics"
+#define Q1TRACK_HAPTIC_MAGIC 0x48505431u // "1TPH"
+
+struct q1track_haptics
+{
+	uint32_t magic;
+	volatile uint32_t seq[2]; // [0] left, [1] right
+	float amplitude[2];       // 0..1
+	int64_t until_ns[2];      // CLOCK_MONOTONIC
+};

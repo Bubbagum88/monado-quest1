@@ -8,8 +8,10 @@
 
 #pragma once
 
+#include <stddef.h>
 #include "xrt/xrt_device.h"
 
+struct q1track_shm;
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -39,6 +41,44 @@ quest1_detect(void);
  */
 struct xrt_device *
 quest1_hmd_create(void);
+
+/*!
+ * Maps the daemon's shared-memory file read-only (NULL if absent or wrong magic/version). The caller
+ * munmaps it with the size written to out_size.
+ *
+ * @ingroup drv_quest1
+ */
+const struct q1track_shm *
+quest1_map_shm(size_t *out_size);
+
+/*!
+ * Recenter: makes the head's current heading and floor position (x, z) the origin, for the head and the
+ * controllers alike. Meta's tracking space has its origin where tracking started; this is what the Oculus
+ * button held for one second does on a Quest.
+ *
+ * @ingroup drv_quest1
+ */
+void
+quest1_recenter_now(const struct q1track_shm *shm);
+
+//! Applies the recenter to a pose and its velocities (identity until the first recenter).
+void
+quest1_recenter_apply(struct xrt_space_relation *rel);
+
+//! Call with the right controller's button mask each time it is read: a one second hold of the Oculus
+//! button (bit 1) recenters.
+void
+quest1_recenter_poll(const struct q1track_shm *shm, uint32_t right_buttons, int64_t now_ns);
+
+/*!
+ * Creates one Touch controller (oculus/touch_controller) fed by the pose daemon. device_type is
+ * XRT_DEVICE_TYPE_LEFT_HAND_CONTROLLER or XRT_DEVICE_TYPE_RIGHT_HAND_CONTROLLER; the controller
+ * shares the head's tracking origin.
+ *
+ * @ingroup drv_quest1
+ */
+struct xrt_device *
+quest1_controller_create(struct xrt_device *head, enum xrt_device_type device_type);
 
 #ifdef __cplusplus
 }

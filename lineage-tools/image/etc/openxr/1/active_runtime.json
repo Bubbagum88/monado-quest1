@@ -1,0 +1,7 @@
+{
+  "file_format_version": "1.0.0",
+  "runtime": {
+    "name": "Monado (Quest 1)",
+    "library_path": "libopenxr_monado.so"
+  }
+}

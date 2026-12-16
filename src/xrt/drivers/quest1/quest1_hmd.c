@@ -28,6 +28,8 @@
 #include "util/u_visibility_mask.h"
 
 #include "quest1_interface.h"
+#include <sys/system_properties.h>
+#include <stdlib.h>
 #include "quest1_track_shm.h"
 
 #include <errno.h>
@@ -53,6 +55,9 @@
 //! Never extrapolate further than this from the daemon's sample.
 #define Q1_MAX_EXTRAPOLATE_NS (50 * U_TIME_1MS_IN_NS)
 
+//! The swapchain is created with preTransform ROTATE_180 (the display's own transform), which makes the
+//! platform expect a buffer rotated by 180 degrees: Monado only pre-rotates for 90/270, so the driver does it.
+DEBUG_GET_ONCE_BOOL_OPTION(quest1_flip_180, "QUEST1_FLIP_180", true)
 DEBUG_GET_ONCE_LOG_OPTION(quest1_log, "QUEST1_LOG", U_LOGGING_INFO)
 DEBUG_GET_ONCE_OPTION(quest1_shm, "QUEST1_TRACK_SHM", Q1TRACK_SHM_PATH)
 
@@ -80,8 +85,8 @@ quest1_hmd(struct xrt_device *xdev)
  *
  */
 
-static const struct q1track_shm *
-map_shm(size_t *out_size)
+const struct q1track_shm *
+quest1_map_shm(size_t *out_size)
 {
 	const char *path = debug_get_option_quest1_shm();
 	int fd = open(path, O_RDONLY | O_CLOEXEC);
@@ -133,11 +138,109 @@ read_head(const struct q1track_shm *shm, struct q1track_pose *out_pose, int64_t 
 	return false;
 }
 
+
+/*
+ *
+ * Recenter.
+ *
+ */
+
+static struct
+{
+	struct xrt_quat q;   // rotation applied to every pose (about +Y)
+	struct xrt_vec3 p0;  // position that becomes the origin (x, z only)
+	bool active;
+} g_recenter = {{0, 0, 0, 1}, {0, 0, 0}, false};
+
+static struct xrt_quat
+quat_mul(struct xrt_quat a, struct xrt_quat b)
+{
+	return (struct xrt_quat){
+	    a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+	    a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+	    a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
+	    a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z,
+	};
+}
+
+static struct xrt_vec3
+quat_rot(struct xrt_quat q, struct xrt_vec3 v)
+{
+	struct xrt_quat qv = {v.x, v.y, v.z, 0.0f};
+	struct xrt_quat qc = {-q.x, -q.y, -q.z, q.w};
+	struct xrt_quat r = quat_mul(quat_mul(q, qv), qc);
+	return (struct xrt_vec3){r.x, r.y, r.z};
+}
+
+void
+quest1_recenter_now(const struct q1track_shm *shm)
+{
+	struct q1track_pose p;
+	int64_t upd;
+	if (!read_head(shm, &p, &upd) || !p.valid) {
+		return;
+	}
+	struct xrt_quat q = {p.orientation[0], p.orientation[1], p.orientation[2], p.orientation[3]};
+	struct xrt_vec3 fwd = quat_rot(q, (struct xrt_vec3){0.0f, 0.0f, -1.0f});
+	if (fwd.x * fwd.x + fwd.z * fwd.z < 0.01f) {
+		return; // looking straight up or down: no heading
+	}
+	float yaw = atan2f(-fwd.x, -fwd.z); // heading, 0 when looking along -Z
+	// R = rotation about +Y by -yaw: turns the current heading back to -Z.
+	g_recenter.q = (struct xrt_quat){0.0f, sinf(-yaw / 2.0f), 0.0f, cosf(-yaw / 2.0f)};
+	g_recenter.p0 = (struct xrt_vec3){p.position[0], 0.0f, p.position[2]};
+	g_recenter.active = true;
+	U_LOG_I("quest1: recentered at heading %.1f deg, position (%.2f, %.2f)", (double)(yaw * 180.0f / (float)M_PI),
+	        (double)p.position[0], (double)p.position[2]);
+}
+
+void
+quest1_recenter_apply(struct xrt_space_relation *rel)
+{
+	// libossdk's origin is the head at startup, with no floor: lift everything by an eye height so
+	// STAGE (and the app's floor) sits below the user. Property debug.monado.eye_height_m overrides 1.6 m.
+	static float eye = -1.0f;
+	if (eye < 0.0f) {
+		char val[PROP_VALUE_MAX] = {0};
+		eye = __system_property_get("debug.monado.eye_height_m", val) > 0 ? (float)atof(val) : 1.6f;
+		U_LOG_I("quest1: eye height %.2f m above STAGE", (double)eye);
+	}
+	if (!g_recenter.active) {
+		rel->pose.position.y += eye;
+		return;
+	}
+	struct xrt_vec3 d = {rel->pose.position.x - g_recenter.p0.x, rel->pose.position.y,
+	                     rel->pose.position.z - g_recenter.p0.z};
+	rel->pose.position = quat_rot(g_recenter.q, d);
+	rel->pose.position.y += eye;
+	rel->pose.orientation = quat_mul(g_recenter.q, rel->pose.orientation);
+	rel->linear_velocity = quat_rot(g_recenter.q, rel->linear_velocity);
+	rel->angular_velocity = quat_rot(g_recenter.q, rel->angular_velocity);
+}
+
+void
+quest1_recenter_poll(const struct q1track_shm *shm, uint32_t right_buttons, int64_t now_ns)
+{
+	static int64_t down_since_ns;
+	static bool fired;
+	if (!(right_buttons & 0x2u)) {
+		down_since_ns = 0;
+		fired = false;
+		return;
+	}
+	if (down_since_ns == 0) {
+		down_since_ns = now_ns;
+	} else if (!fired && now_ns - down_since_ns > U_TIME_1S_IN_NS) {
+		fired = true;
+		quest1_recenter_now(shm);
+	}
+}
+
 bool
 quest1_detect(void)
 {
 	size_t size;
-	const struct q1track_shm *shm = map_shm(&size);
+	const struct q1track_shm *shm = quest1_map_shm(&size);
 	if (shm == NULL) {
 		return false;
 	}
@@ -190,6 +293,16 @@ hmd_get_tracked_pose(struct xrt_device *xdev,
 
 	// The daemon predicts to its own time; move on from there to the requested one.
 	int64_t dt_ns = at_timestamp_ns - p.predicted_ns;
+	{
+		// Once a second: how old the sample is, and how far ahead the app asks for the pose (latency diagnostics).
+		static int64_t last_diag_ns;
+		if (now_ns - last_diag_ns > U_TIME_1S_IN_NS) {
+			last_diag_ns = now_ns;
+			Q1_INFO(h, "diag: daemon update age %.2f ms, requested time %+.2f ms from now, from daemon prediction %+.2f ms",
+			        (double)(now_ns - update_ns) / 1e6, (double)(at_timestamp_ns - now_ns) / 1e6,
+			        (double)dt_ns / 1e6);
+		}
+	}
 	if (dt_ns > Q1_MAX_EXTRAPOLATE_NS) {
 		dt_ns = Q1_MAX_EXTRAPOLATE_NS;
 	} else if (dt_ns < -Q1_MAX_EXTRAPOLATE_NS) {
@@ -225,6 +338,7 @@ hmd_get_tracked_pose(struct xrt_device *xdev,
 		rel.relation_flags |= XRT_SPACE_RELATION_POSITION_VALID_BIT | XRT_SPACE_RELATION_POSITION_TRACKED_BIT |
 		                      XRT_SPACE_RELATION_LINEAR_VELOCITY_VALID_BIT;
 	}
+	quest1_recenter_apply(&rel);
 	*out_relation = rel;
 	return XRT_SUCCESS;
 }
@@ -290,6 +404,12 @@ hmd_compute_distortion(struct xrt_device *xdev, uint32_t view, float u, float v,
 {
 	const struct xrt_fov *fov = &xdev->hmd->distortion.fov[view];
 
+	// Output pixel (u, v) of the rotated buffer is pixel (1 - u, 1 - v) of the upright eye image.
+	if (debug_get_bool_option_quest1_flip_180()) {
+		u = 1.0f - u;
+		v = 1.0f - v;
+	}
+
 	// Point on this eye's panel relative to the lens centre, y up, in tan units at the centre.
 	float sx = view == 0 ? -1.0f : 1.0f;
 	float x = ((u - 0.5f) * Q1_PANEL_W_M + sx * Q1_LENS_TO_SCREEN_X) / Q1_METERS_PER_TAN_ANGLE;
@@ -314,8 +434,8 @@ setup_display(struct quest1_hmd *h)
 {
 	struct xrt_hmd_parts *hmd = h->base.hmd;
 
-	// One 2880x1600 screen. On LineageOS SurfaceFlinger rotates it (ORIENTATION_180 in the device
-	// tree), so the framebuffer is upright: left eye in the left half, no view rotation.
+	// One 2880x1600 screen. The display is ORIENTATION_180 in the device tree and the swapchain's
+	// preTransform is ROTATE_180, so the buffer is rendered rotated by 180 degrees (QUEST1_FLIP_180).
 	hmd->screens[0].w_pixels = 2 * Q1_PANEL_W;
 	hmd->screens[0].h_pixels = Q1_PANEL_H;
 	hmd->screens[0].nominal_frame_interval_ns = U_TIME_1S_IN_NS / Q1_REFRESH_HZ;
@@ -334,7 +454,9 @@ setup_display(struct quest1_hmd *h)
 		}
 		hmd->views[e].display.w_pixels = Q1_PANEL_W;
 		hmd->views[e].display.h_pixels = Q1_PANEL_H;
-		hmd->views[e].viewport.x_pixels = e == 0 ? 0 : Q1_PANEL_W;
+		// A buffer rotated by 180 degrees has the left eye in the right half.
+		bool flip = debug_get_bool_option_quest1_flip_180();
+		hmd->views[e].viewport.x_pixels = (e == 0) != flip ? 0 : Q1_PANEL_W;
 		hmd->views[e].viewport.y_pixels = 0;
 		hmd->views[e].viewport.w_pixels = Q1_PANEL_W;
 		hmd->views[e].viewport.h_pixels = Q1_PANEL_H;
@@ -358,7 +480,7 @@ quest1_hmd_create(void)
 	struct quest1_hmd *h = U_DEVICE_ALLOCATE(struct quest1_hmd, flags, 1, 0);
 	h->log_level = debug_get_log_option_quest1_log();
 
-	h->shm = map_shm(&h->shm_size);
+	h->shm = quest1_map_shm(&h->shm_size);
 	if (h->shm == NULL) {
 		Q1_ERROR(h, "cannot map the pose daemon's shared memory (%s): is the daemon running?",
 		         debug_get_option_quest1_shm());

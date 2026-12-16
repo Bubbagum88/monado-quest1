@@ -14,6 +14,10 @@
 #include "xrt/xrt_defines.h"
 
 
+//! Quest 1: publish a frame-timing line (group 0 present, 1 app, 2 compositor) to /dev/q1track/frametimes.
+void
+u_q1_frame_stats_set(int group, const char *line);
+
 #ifdef __cplusplus
 extern "C" {
 #endif

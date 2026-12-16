@@ -7,6 +7,8 @@
  * @ingroup aux_util
  */
 
+#include "xrt/xrt_config_drivers.h"
+#include "xrt/xrt_config_os.h"
 #include "os/os_time.h"
 
 #include "util/u_var.h"
@@ -22,6 +24,10 @@
 #include <stdio.h>
 #include <assert.h>
 #include <math.h>
+#include <stdlib.h>
+#if defined(XRT_OS_ANDROID) && defined(XRT_BUILD_DRIVER_QUEST1)
+#include <sys/system_properties.h>
+#endif
 
 DEBUG_GET_ONCE_LOG_OPTION(log_level_fake, "U_PACING_COMPOSITOR_FAKE_LOG", U_LOGGING_INFO)
 
@@ -38,7 +44,26 @@ DEBUG_GET_ONCE_LOG_OPTION(log_level_fake, "U_PACING_COMPOSITOR_FAKE_LOG", U_LOGG
  *
  */
 
+#if defined(XRT_OS_ANDROID) && defined(XRT_BUILD_DRIVER_QUEST1)
+/*
+ * Quest 1 / Lineage: with the 3-image FIFO swapchain a presented frame reaches the panel up to about two vsyncs
+ * later than the 4 ms the pacer assumes, so the head pose was predicted for too early a time and the view lagged
+ * ("slightly delayed", isaac 2026-12-15). Android can not set environment variables for the service, so the offset
+ * is also read from the system property debug.monado.display_offset_ms (setprop, then restart the service).
+ */
+#define Q1_DEFAULT_PRESENT_TO_DISPLAY_OFFSET_MS 18.0f
+static float
+debug_get_float_option_present_to_display_offset_ms(void)
+{
+	char value[PROP_VALUE_MAX] = {0};
+	if (__system_property_get("debug.monado.display_offset_ms", value) > 0) {
+		return strtof(value, NULL);
+	}
+	return Q1_DEFAULT_PRESENT_TO_DISPLAY_OFFSET_MS;
+}
+#else
 DEBUG_GET_ONCE_FLOAT_OPTION(present_to_display_offset_ms, "U_PACING_COMP_PRESENT_TO_DISPLAY_OFFSET_MS", 4.0f)
+#endif
 DEBUG_GET_ONCE_FLOAT_OPTION(min_comp_time_ms, "U_PACING_COMP_MIN_TIME_MS", 3.0f)
 DEBUG_GET_ONCE_FLOAT_OPTION(comp_time_fraction_percent, "U_PACING_COMP_TIME_FRACTION_PERCENT", 20.0f)
 DEBUG_GET_ONCE_BOOL_OPTION(live_stats, "U_PACING_LIVE_STATS", false)
@@ -347,6 +372,37 @@ pc_predict_frame(struct u_pacing_compositor *upc,
 	u_metrics_write_system_frame(&umsf);
 }
 
+// Diagnostic accumulators (Quest 1): compositor CPU and GPU time per second.
+static int64_t q1_gpu_sum, q1_gpu_max;
+static uint32_t q1_gpu_n;
+
+static void
+q1_comp_stats(struct frame *f, int64_t when_ns)
+{
+	static int64_t win_start, sum_cpu, max_cpu;
+	static uint32_t n;
+	int64_t cpu_ns = f->when_submit_end_ns - f->when_woke_ns;
+	sum_cpu += cpu_ns;
+	max_cpu = cpu_ns > max_cpu ? cpu_ns : max_cpu;
+	n++;
+	if (win_start == 0) {
+		win_start = when_ns;
+	}
+	if (when_ns - win_start >= U_TIME_1S_IN_NS && n > 0) {
+		char l[200];
+		double gpu_avg = q1_gpu_n ? time_ns_to_ms_f(q1_gpu_sum / q1_gpu_n) : -1.0;
+		snprintf(l, sizeof(l), "comp frames=%u cpu_avg_ms=%.1f cpu_max_ms=%.1f gpu_avg_ms=%.1f gpu_max_ms=%.1f", n,
+		         time_ns_to_ms_f(sum_cpu / n), time_ns_to_ms_f(max_cpu), gpu_avg, time_ns_to_ms_f(q1_gpu_max));
+		U_LOG_I("COMP: %s (gpu -1 = no GPU timestamps)", l);
+		u_q1_frame_stats_set(2, l);
+		sum_cpu = max_cpu = 0;
+		n = 0;
+		q1_gpu_sum = q1_gpu_max = 0;
+		q1_gpu_n = 0;
+		win_start = when_ns;
+	}
+}
+
 static void
 pc_mark_point(struct u_pacing_compositor *upc, enum u_timing_point point, int64_t frame_id, int64_t when_ns)
 {
@@ -365,6 +421,7 @@ pc_mark_point(struct u_pacing_compositor *upc, enum u_timing_point point, int64_
 	case U_TIMING_POINT_SUBMIT_BEGIN: f->when_submit_began_ns = when_ns; break;
 	case U_TIMING_POINT_SUBMIT_END:
 		f->when_submit_end_ns = when_ns;
+		q1_comp_stats(f, when_ns);
 		calc_frame_stats(ft, f);
 		break;
 	default: assert(false);
@@ -395,6 +452,10 @@ pc_info_gpu(
 	struct frame *f = get_frame_or_null(ft, frame_id);
 	if (f != NULL) {
 		calc_gpu_stats(ft, f, gpu_start_ns, gpu_end_ns);
+
+		q1_gpu_sum += gpu_end_ns - gpu_start_ns;
+		q1_gpu_max = (int64_t)(gpu_end_ns - gpu_start_ns) > q1_gpu_max ? (int64_t)(gpu_end_ns - gpu_start_ns) : q1_gpu_max;
+		q1_gpu_n++;
 	}
 
 	if (u_metrics_is_active()) {
@@ -489,6 +550,7 @@ u_pc_fake_create(int64_t estimated_frame_period_ns, int64_t now_ns, struct u_pac
 
 	// An arbitrary guess, that happens to be based on Index.
 	float present_to_display_offset_ms = debug_get_float_option_present_to_display_offset_ms();
+	UPC_LOG_I("Present to display offset: %.1f ms", (double)present_to_display_offset_ms);
 
 	// Present to display offset, aka vblank to pixel turning into photons.
 	ft->present_to_display_offset_ms = (struct u_var_draggable_f32){
