@@ -26,6 +26,10 @@
 
 #include <assert.h>
 #include <stdlib.h>
+#include <string.h>
+#if defined(XRT_OS_ANDROID)
+#include <sys/system_properties.h>
+#endif
 
 
 /*
@@ -857,6 +861,26 @@ comp_target_swapchain_create_images(struct comp_target *ct,
 		           present_queue->family_index, ct->name);
 		goto error_print_and_free;
 	}
+
+#if defined(XRT_OS_ANDROID) && defined(XRT_BUILD_DRIVER_QUEST1)
+	/*
+	 * Quest 1: FIFO keeps about two frames queued in Android's BufferQueue (drop18/19 measured every frame
+	 * scanning out 24-29 ms after present). MAILBOX makes the queue async: SurfaceFlinger latches the newest
+	 * buffer at each vsync, so a frame waits at most one vsync. The pacer still renders once per vsync.
+	 * setprop debug.monado.present_mode fifo (then restart the service) goes back to FIFO.
+	 */
+	{
+		char val[PROP_VALUE_MAX] = {0};
+		bool want_fifo = __system_property_get("debug.monado.present_mode", val) > 0 && strcmp(val, "fifo") == 0;
+		bool has_mailbox = false;
+		for (uint32_t i = 0; i < info.present_mode_count; i++) {
+			has_mailbox = has_mailbox || info.present_modes[i] == VK_PRESENT_MODE_MAILBOX_KHR;
+		}
+		cts->present_mode = (!want_fifo && has_mailbox) ? VK_PRESENT_MODE_MAILBOX_KHR : VK_PRESENT_MODE_FIFO_KHR;
+		COMP_INFO(ct->c, "Quest 1 present mode %s (mailbox %s, debug.monado.present_mode)",
+		          vk_str_present_mode(cts->present_mode), has_mailbox ? "available" : "not available");
+	}
+#endif
 
 	// Check that the present mode is supported.
 	bool bret = check_surface_present_mode( //

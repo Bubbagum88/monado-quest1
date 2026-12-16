@@ -22,6 +22,7 @@
 #include "util/u_trace_marker.h"
 
 #include <stdio.h>
+#include <string.h>
 #include <assert.h>
 #include <math.h>
 #include <stdlib.h>
@@ -180,6 +181,7 @@ struct fake_timing
 	 * every frame scanned out 17-27 ms after the vsync it was rendered for (drop18 LAT lines, 2026-12-16).
 	 */
 	bool q1_sync;
+	bool q1_fifo; // present mode forced to FIFO (vsync skip to drain the queue)
 	int64_t q1_last_actual_ns;
 	int64_t q1_last_actual_id;
 	int64_t q1_last_info_ns; //!< when the last report arrived (stale reports -> old behaviour)
@@ -256,7 +258,9 @@ predict_next_frame_present_time(struct fake_timing *ft, int64_t now_ns)
 		}
 		// A FIFO queue that filled up once stays full: frames then scan out a whole vsync or more after
 		// their target. Skip one vsync to drain a frame, at most every 2 s, and measure again.
-		if (ft->q1_late_ema_ns > 1.2 * (double)period_ns && now_ns - ft->q1_last_skip_ns > 2 * U_TIME_1S_IN_NS) {
+		// Only with FIFO (debug.monado.present_mode fifo): with MAILBOX there is no queue to drain, and the
+		// skip would only drop a frame every 2 s.
+		if (ft->q1_fifo && ft->q1_late_ema_ns > 1.2 * (double)period_ns && now_ns - ft->q1_last_skip_ns > 2 * U_TIME_1S_IN_NS) {
 			UPC_LOG_I("Quest 1: frames %.1f ms late on average, skipping one vsync to drain the queue",
 			          ft->q1_late_ema_ns / 1e6);
 			predicted_present_time_ns += period_ns;
@@ -617,6 +621,8 @@ u_pc_fake_create(int64_t estimated_frame_period_ns, int64_t now_ns, struct u_pac
 		char value[PROP_VALUE_MAX] = {0};
 		ft->q1_sync = !(__system_property_get("debug.monado.scanout_sync", value) > 0 && value[0] == '0');
 		UPC_LOG_I("Quest 1 scanout sync %s (debug.monado.scanout_sync)", ft->q1_sync ? "on" : "off");
+		char mode[PROP_VALUE_MAX] = {0};
+		ft->q1_fifo = __system_property_get("debug.monado.present_mode", mode) > 0 && strcmp(mode, "fifo") == 0;
 	}
 #endif
 
