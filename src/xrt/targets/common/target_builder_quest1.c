@@ -71,6 +71,19 @@ quest1_open_system_impl(struct xrt_builder *xb,
 	return XRT_SUCCESS;
 }
 
+static xrt_result_t
+quest1_open_system(struct xrt_builder *xb,
+                   cJSON *config,
+                   struct xrt_prober *xp,
+                   struct xrt_session_event_sink *broadcast,
+                   struct xrt_system_devices **out_xsysd,
+                   struct xrt_space_overseer **out_xso)
+{
+	// The driver's recenter tells every session that its reference spaces moved.
+	quest1_set_event_sink(broadcast);
+	return t_builder_open_system_static_roles(xb, config, xp, broadcast, out_xsysd, out_xso);
+}
+
 static void
 quest1_destroy(struct xrt_builder *xb)
 {
@@ -82,7 +95,7 @@ t_builder_quest1_create(void)
 {
 	struct t_builder *ub = U_TYPED_CALLOC(struct t_builder);
 	ub->base.estimate_system = quest1_estimate_system;
-	ub->base.open_system = t_builder_open_system_static_roles;
+	ub->base.open_system = quest1_open_system;
 	ub->base.destroy = quest1_destroy;
 	ub->base.identifier = "quest1";
 	ub->base.name = "Oculus Quest 1";

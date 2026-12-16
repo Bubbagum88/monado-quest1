@@ -12,6 +12,7 @@
  */
 
 #include "xrt/xrt_device.h"
+#include "xrt/xrt_session.h"
 
 #include "os/os_time.h"
 
@@ -33,6 +34,7 @@
 #include "quest1_track_shm.h"
 
 #include <errno.h>
+#include <pthread.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -163,7 +165,45 @@ static struct
 	float px[Q1TRACK_PLAYSPACE_MAX_POINTS], pz[Q1TRACK_PLAYSPACE_MAX_POINTS];
 	int64_t last_poll_ns;
 	bool dirty;        // state file needs rewriting
+	float hold;        // Oculus-button hold progress 0..1 (shown by the shell as the recenter ring)
+	uint32_t seq;      // completed recenters since the service started
 } g_ps;
+
+//! Broadcast sink of all sessions (set by the builder), for the reference-space-change event.
+static struct xrt_session_event_sink *g_broadcast;
+
+void
+quest1_set_event_sink(struct xrt_session_event_sink *broadcast)
+{
+	g_broadcast = broadcast;
+}
+
+static void *
+recenter_event_thread(void *arg)
+{
+	(void)arg;
+	if (g_broadcast == NULL) {
+		return NULL;
+	}
+	// LOCAL, LOCAL_FLOOR and STAGE all moved: every session gets XrEventDataReferenceSpaceChangePending
+	// for each, so apps that placed content against the old origin place it again.
+	const enum xrt_reference_space_type types[3] = {XRT_SPACE_REFERENCE_TYPE_LOCAL,
+	                                                XRT_SPACE_REFERENCE_TYPE_LOCAL_FLOOR,
+	                                                XRT_SPACE_REFERENCE_TYPE_STAGE};
+	for (int i = 0; i < 3; i++) {
+		union xrt_session_event xse = XRT_STRUCT_INIT;
+		xse.ref_change.event_type = XRT_SESSION_EVENT_REFERENCE_SPACE_CHANGE_PENDING;
+		xse.ref_change.ref_type = types[i];
+		xse.ref_change.pose_valid = false;
+		xse.ref_change.pose_in_previous_space = (struct xrt_pose)XRT_POSE_IDENTITY;
+		xse.ref_change.timestamp_ns = os_monotonic_get_ns();
+		if (xrt_session_event_sink_push(g_broadcast, &xse) != XRT_SUCCESS) {
+			U_LOG_E("quest1: could not push the reference space change event (%d)", i);
+		}
+	}
+	U_LOG_I("quest1: reference space change sent to all sessions");
+	return NULL;
+}
 
 static struct xrt_quat
 quat_mul(struct xrt_quat a, struct xrt_quat b)
@@ -203,7 +243,14 @@ quest1_recenter_now(const struct q1track_shm *shm)
 	g_recenter.q = (struct xrt_quat){0.0f, sinf(-yaw / 2.0f), 0.0f, cosf(-yaw / 2.0f)};
 	g_recenter.p0 = (struct xrt_vec3){p.position[0], 0.0f, p.position[2]};
 	g_recenter.active = true;
+	g_ps.seq++;
 	g_ps.dirty = true;
+	// Pushed from its own thread: this runs inside a pose or input query, and the broadcast takes the
+	// session list lock.
+	pthread_t th;
+	if (pthread_create(&th, NULL, recenter_event_thread, NULL) == 0) {
+		pthread_detach(th);
+	}
 	U_LOG_I("quest1: recentered at heading %.1f deg, position (%.2f, %.2f)", (double)(yaw * 180.0f / (float)M_PI),
 	        (double)p.position[0], (double)p.position[2]);
 }
@@ -292,8 +339,9 @@ playspace_write_state(void)
 	char buf[4096];
 	float w = 0.0f, d = 0.0f;
 	quest1_playspace_bounds(&w, &d);
-	int n = snprintf(buf, sizeof(buf), "version 1\nfloor_set %d\nlift_m %.4f\nbounds_m %.3f %.3f\nboundary",
-	                 g_ps.floor_set ? 1 : 0, (double)g_ps.lift, (double)w, (double)d);
+	int n = snprintf(buf, sizeof(buf), "version 1\nfloor_set %d\nlift_m %.4f\nbounds_m %.3f %.3f\n"
+	                 "recenter_hold %.2f\nrecenter_seq %u\nboundary",
+	                 g_ps.floor_set ? 1 : 0, (double)g_ps.lift, (double)w, (double)d, (double)g_ps.hold, g_ps.seq);
 	for (int i = 0; i < g_ps.n && n < (int)sizeof(buf) - 40; i++) {
 		float x, z;
 		raw_to_stage_xz(g_ps.px[i], g_ps.pz[i], &x, &z);
@@ -401,16 +449,27 @@ quest1_recenter_poll(const struct q1track_shm *shm, uint32_t right_buttons, int6
 {
 	static int64_t down_since_ns;
 	static bool fired;
+	float hold = 0.0f;
 	if (!(right_buttons & 0x2u)) {
 		down_since_ns = 0;
 		fired = false;
-		return;
-	}
-	if (down_since_ns == 0) {
+	} else if (down_since_ns == 0) {
 		down_since_ns = now_ns;
-	} else if (!fired && now_ns - down_since_ns > U_TIME_1S_IN_NS) {
-		fired = true;
-		quest1_recenter_now(shm);
+	} else if (!fired) {
+		hold = (float)((double)(now_ns - down_since_ns) / (double)U_TIME_1S_IN_NS);
+		if (hold >= 1.0f) {
+			hold = 0.0f; // done: the ring goes away and the shell plays its centering animation
+			fired = true;
+			quest1_recenter_now(shm);
+		}
+	}
+	// Publish the ring's progress in 5% steps (about 20 writes per hold, none while idle).
+	float stepped = floorf(hold * 20.0f) / 20.0f;
+	if (stepped != g_ps.hold) {
+		g_ps.hold = stepped;
+		g_ps.dirty = true;
+		playspace_write_state();
+		g_ps.dirty = false;
 	}
 }
 

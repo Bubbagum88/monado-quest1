@@ -70,6 +70,12 @@ quest1_recenter_apply(struct xrt_space_relation *rel);
 void
 quest1_recenter_poll(const struct q1track_shm *shm, uint32_t right_buttons, int64_t now_ns);
 
+struct xrt_session_event_sink;
+
+//! Sink that broadcasts to every session; a recenter pushes REFERENCE_SPACE_CHANGE_PENDING through it.
+void
+quest1_set_event_sink(struct xrt_session_event_sink *broadcast);
+
 /*!
  * Creates one Touch controller (oculus/touch_controller) fed by the pose daemon. device_type is
  * XRT_DEVICE_TYPE_LEFT_HAND_CONTROLLER or XRT_DEVICE_TYPE_RIGHT_HAND_CONTROLLER; the controller

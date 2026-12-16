@@ -109,6 +109,10 @@ struct q1track_haptics
  *   floor_set 0|1
  *   lift_m F                metres between the tracking origin and the STAGE floor
  *   bounds_m W D            centred STAGE rectangle reported by xrGetReferenceSpaceBoundsRect (0 0 = none)
+ *   recenter_hold F         Oculus button hold progress 0..1 in 0.05 steps (0 = not held): the recenter ring
+ *   recenter_seq N          completed recenters since the service started (+1 = play the centering animation;
+ *                           every session also gets XrEventDataReferenceSpaceChangePending for LOCAL,
+ *                           LOCAL_FLOOR and STAGE)
  *   boundary X Z X Z ...    the polygon in the current STAGE space (empty when none)
  *
  * Lifetime: tmpfs, gone at reboot. Without a persisted tracking map the tracking origin moves at every
