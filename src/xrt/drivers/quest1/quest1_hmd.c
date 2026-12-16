@@ -152,6 +152,19 @@ static struct
 	bool active;
 } g_recenter = {{0, 0, 0, 1}, {0, 0, 0}, false};
 
+// Playspace state (see "Playspace" below).
+static struct
+{
+	bool init;
+	float eye;         // default lift (debug.monado.eye_height_m)
+	float lift;        // metres added to every y: the STAGE floor is this far below the tracking origin
+	bool floor_set;
+	int n;             // boundary points, in the raw (pre-recenter) x/z frame
+	float px[Q1TRACK_PLAYSPACE_MAX_POINTS], pz[Q1TRACK_PLAYSPACE_MAX_POINTS];
+	int64_t last_poll_ns;
+	bool dirty;        // state file needs rewriting
+} g_ps;
+
 static struct xrt_quat
 quat_mul(struct xrt_quat a, struct xrt_quat b)
 {
@@ -190,32 +203,197 @@ quest1_recenter_now(const struct q1track_shm *shm)
 	g_recenter.q = (struct xrt_quat){0.0f, sinf(-yaw / 2.0f), 0.0f, cosf(-yaw / 2.0f)};
 	g_recenter.p0 = (struct xrt_vec3){p.position[0], 0.0f, p.position[2]};
 	g_recenter.active = true;
+	g_ps.dirty = true;
 	U_LOG_I("quest1: recentered at heading %.1f deg, position (%.2f, %.2f)", (double)(yaw * 180.0f / (float)M_PI),
 	        (double)p.position[0], (double)p.position[2]);
+}
+
+/*
+ *
+ * Playspace: floor height and boundary set by the shell (see quest1_track_shm.h).
+ *
+ */
+
+
+static void
+playspace_init(void)
+{
+	if (g_ps.init) {
+		return;
+	}
+	g_ps.init = true;
+	char val[PROP_VALUE_MAX] = {0};
+	g_ps.eye = __system_property_get("debug.monado.eye_height_m", val) > 0 ? (float)atof(val) : 1.6f;
+	g_ps.lift = g_ps.eye;
+	g_ps.dirty = true;
+	U_LOG_I("quest1: eye height %.2f m above STAGE until the shell sets a floor", (double)g_ps.eye);
+}
+
+// raw x/z -> STAGE x/z (recenter applied).
+static void
+raw_to_stage_xz(float x, float z, float *ox, float *oz)
+{
+	struct xrt_vec3 d = {x, 0.0f, z};
+	if (g_recenter.active) {
+		d.x -= g_recenter.p0.x;
+		d.z -= g_recenter.p0.z;
+		d = quat_rot(g_recenter.q, d);
+	}
+	*ox = d.x;
+	*oz = d.z;
+}
+
+// STAGE x/z -> raw x/z (inverse of the recenter).
+static void
+stage_to_raw_xz(float x, float z, float *ox, float *oz)
+{
+	struct xrt_vec3 d = {x, 0.0f, z};
+	if (g_recenter.active) {
+		struct xrt_quat qi = {-g_recenter.q.x, -g_recenter.q.y, -g_recenter.q.z, g_recenter.q.w};
+		d = quat_rot(qi, d);
+		d.x += g_recenter.p0.x;
+		d.z += g_recenter.p0.z;
+	}
+	*ox = d.x;
+	*oz = d.z;
+}
+
+bool
+quest1_playspace_bounds(float *out_width, float *out_depth)
+{
+	if (!g_ps.init || g_ps.n < 3) {
+		return false;
+	}
+	// The bounding box of the polygon in STAGE, then the largest rectangle centred on the STAGE origin that
+	// stays inside that box. Not an inscribed rectangle of a concave polygon: apps that need the exact shape
+	// read the polygon from Q1TRACK_PLAYSPACE_PATH.
+	float minx = 1e9f, maxx = -1e9f, minz = 1e9f, maxz = -1e9f;
+	for (int i = 0; i < g_ps.n; i++) {
+		float x, z;
+		raw_to_stage_xz(g_ps.px[i], g_ps.pz[i], &x, &z);
+		minx = fminf(minx, x);
+		maxx = fmaxf(maxx, x);
+		minz = fminf(minz, z);
+		maxz = fmaxf(maxz, z);
+	}
+	float w = 2.0f * fminf(-minx, maxx);
+	float d = 2.0f * fminf(-minz, maxz);
+	if (w <= 0.0f || d <= 0.0f) {
+		return false; // the STAGE origin is outside the boundary
+	}
+	*out_width = w;
+	*out_depth = d;
+	return true;
+}
+
+static void
+playspace_write_state(void)
+{
+	char buf[4096];
+	float w = 0.0f, d = 0.0f;
+	quest1_playspace_bounds(&w, &d);
+	int n = snprintf(buf, sizeof(buf), "version 1\nfloor_set %d\nlift_m %.4f\nbounds_m %.3f %.3f\nboundary",
+	                 g_ps.floor_set ? 1 : 0, (double)g_ps.lift, (double)w, (double)d);
+	for (int i = 0; i < g_ps.n && n < (int)sizeof(buf) - 40; i++) {
+		float x, z;
+		raw_to_stage_xz(g_ps.px[i], g_ps.pz[i], &x, &z);
+		n += snprintf(buf + n, sizeof(buf) - (size_t)n, " %.4f %.4f", (double)x, (double)z);
+	}
+	n += snprintf(buf + n, sizeof(buf) - (size_t)n, "\n");
+	int fd = open(Q1TRACK_PLAYSPACE_PATH, O_WRONLY | O_CLOEXEC);
+	if (fd < 0) {
+		return; // the daemon did not create it (older q1posed): nothing to publish
+	}
+	if (write(fd, buf, (size_t)n) == n) {
+		ftruncate(fd, n);
+	}
+	close(fd);
+}
+
+static void
+playspace_command(char *line)
+{
+	char *save = NULL;
+	char *word = strtok_r(line, " \t\r", &save);
+	if (word == NULL) {
+		return;
+	}
+	if (strcmp(word, "floor") == 0) {
+		char *v = strtok_r(NULL, " \t\r", &save);
+		if (v != NULL) {
+			float y = strtof(v, NULL);
+			if (fabsf(y) < 3.0f) {
+				g_ps.lift -= y;
+				g_ps.floor_set = true;
+				U_LOG_I("quest1: floor set (%.3f m in STAGE), lift now %.3f m", (double)y, (double)g_ps.lift);
+			}
+		}
+	} else if (strcmp(word, "floor_reset") == 0) {
+		g_ps.lift = g_ps.eye;
+		g_ps.floor_set = false;
+		U_LOG_I("quest1: floor reset to the default eye height %.2f m", (double)g_ps.eye);
+	} else if (strcmp(word, "boundary") == 0) {
+		int n = 0;
+		char *xs, *zs;
+		while (n < Q1TRACK_PLAYSPACE_MAX_POINTS && (xs = strtok_r(NULL, " \t\r", &save)) != NULL &&
+		       (zs = strtok_r(NULL, " \t\r", &save)) != NULL) {
+			stage_to_raw_xz(strtof(xs, NULL), strtof(zs, NULL), &g_ps.px[n], &g_ps.pz[n]);
+			n++;
+		}
+		g_ps.n = n >= 3 ? n : 0;
+		U_LOG_I("quest1: boundary set, %d points", g_ps.n);
+	} else if (strcmp(word, "boundary_clear") == 0) {
+		g_ps.n = 0;
+		U_LOG_I("quest1: boundary cleared");
+	} else {
+		U_LOG_W("quest1: unknown playspace command '%s'", word);
+		return;
+	}
+	g_ps.dirty = true;
+}
+
+void
+quest1_playspace_poll(int64_t now_ns)
+{
+	playspace_init();
+	if (now_ns - g_ps.last_poll_ns < 250 * U_TIME_1MS_IN_NS) {
+		return;
+	}
+	g_ps.last_poll_ns = now_ns;
+
+	int fd = open(Q1TRACK_PLAYSPACE_CMD_PATH, O_RDWR | O_CLOEXEC);
+	if (fd >= 0) {
+		char buf[4096];
+		ssize_t r = read(fd, buf, sizeof(buf) - 1);
+		if (r > 0) {
+			buf[r] = '\0';
+			ftruncate(fd, 0);
+			char *save = NULL;
+			for (char *line = strtok_r(buf, "\n", &save); line != NULL; line = strtok_r(NULL, "\n", &save)) {
+				playspace_command(line);
+			}
+		}
+		close(fd);
+	}
+	if (g_ps.dirty) {
+		g_ps.dirty = false;
+		playspace_write_state();
+	}
 }
 
 void
 quest1_recenter_apply(struct xrt_space_relation *rel)
 {
-	// libossdk's origin is the head at startup, with no floor: lift everything by an eye height so
-	// STAGE (and the app's floor) sits below the user. Property debug.monado.eye_height_m overrides 1.6 m.
-	static float eye = -1.0f;
-	if (eye < 0.0f) {
-		char val[PROP_VALUE_MAX] = {0};
-		eye = __system_property_get("debug.monado.eye_height_m", val) > 0 ? (float)atof(val) : 1.6f;
-		U_LOG_I("quest1: eye height %.2f m above STAGE", (double)eye);
+	playspace_init();
+	if (g_recenter.active) {
+		struct xrt_vec3 d = {rel->pose.position.x - g_recenter.p0.x, rel->pose.position.y,
+		                     rel->pose.position.z - g_recenter.p0.z};
+		rel->pose.position = quat_rot(g_recenter.q, d);
+		rel->pose.orientation = quat_mul(g_recenter.q, rel->pose.orientation);
+		rel->linear_velocity = quat_rot(g_recenter.q, rel->linear_velocity);
+		rel->angular_velocity = quat_rot(g_recenter.q, rel->angular_velocity);
 	}
-	if (!g_recenter.active) {
-		rel->pose.position.y += eye;
-		return;
-	}
-	struct xrt_vec3 d = {rel->pose.position.x - g_recenter.p0.x, rel->pose.position.y,
-	                     rel->pose.position.z - g_recenter.p0.z};
-	rel->pose.position = quat_rot(g_recenter.q, d);
-	rel->pose.position.y += eye;
-	rel->pose.orientation = quat_mul(g_recenter.q, rel->pose.orientation);
-	rel->linear_velocity = quat_rot(g_recenter.q, rel->linear_velocity);
-	rel->angular_velocity = quat_rot(g_recenter.q, rel->angular_velocity);
+	rel->pose.position.y += g_ps.lift;
 }
 
 void
@@ -338,6 +516,7 @@ hmd_get_tracked_pose(struct xrt_device *xdev,
 		rel.relation_flags |= XRT_SPACE_RELATION_POSITION_VALID_BIT | XRT_SPACE_RELATION_POSITION_TRACKED_BIT |
 		                      XRT_SPACE_RELATION_LINEAR_VELOCITY_VALID_BIT;
 	}
+	quest1_playspace_poll(os_monotonic_get_ns());
 	quest1_recenter_apply(&rel);
 	*out_relation = rel;
 	return XRT_SUCCESS;

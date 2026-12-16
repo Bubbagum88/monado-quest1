@@ -89,3 +89,31 @@ struct q1track_haptics
 	float amplitude[2];       // 0..1
 	int64_t until_ns[2];      // CLOCK_MONOTONIC
 };
+
+/*
+ * Playspace (floor and boundary). Meta's trackingservice has no floor or boundary on Lineage (on Meta's OS
+ * Guardian owns them, and the tracking origin is the head when the stack starts), so the shell sets them
+ * and Monado's quest1 driver keeps them. Both files are text, mode 0666, created empty by the daemon.
+ *
+ * Commands, written by the shell into Q1TRACK_PLAYSPACE_CMD_PATH (whole file, one command per line,
+ * coordinates in the OpenXR STAGE space as the shell sees it at that moment); the driver applies them
+ * within about 250 ms and empties the file:
+ *   floor Y                 the floor is at height Y in STAGE now (STAGE moves so that it is at 0)
+ *   floor_reset             back to the default eye height (debug.monado.eye_height_m, 1.6 m)
+ *   boundary X Z X Z ...    boundary polygon on the floor, up to 64 points (kept fixed in the room:
+ *                           a later recenter does not move it)
+ *   boundary_clear
+ *
+ * State, written by the driver into Q1TRACK_PLAYSPACE_PATH after each change (also after a recenter):
+ *   version 1
+ *   floor_set 0|1
+ *   lift_m F                metres between the tracking origin and the STAGE floor
+ *   bounds_m W D            centred STAGE rectangle reported by xrGetReferenceSpaceBoundsRect (0 0 = none)
+ *   boundary X Z X Z ...    the polygon in the current STAGE space (empty when none)
+ *
+ * Lifetime: tmpfs, gone at reboot. Without a persisted tracking map the tracking origin moves at every
+ * trackingservice start anyway, so a stored floor or boundary would be wrong after it.
+ */
+#define Q1TRACK_PLAYSPACE_CMD_PATH "/dev/q1track/playspace-cmd"
+#define Q1TRACK_PLAYSPACE_PATH "/dev/q1track/playspace"
+#define Q1TRACK_PLAYSPACE_MAX_POINTS 64

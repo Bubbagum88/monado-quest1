@@ -26,6 +26,8 @@ headset.
 | Eye height and recenter | `quest1_hmd.c` | libossdk has no floor, so poses are lifted 1.6 m (`debug.monado.eye_height_m`). Holding the **right Oculus button for 1 s** recenters heading and x/z. |
 | Controller pose hold | `quest1_controller.c` | A pose lost for under 200 ms keeps the last pose, so a grabbed panel is not dropped on a fast swing. |
 | Frame timing | compositor, pacers | Logcat lines `FPS:`, `APP frames`, `COMP:` once a second, also written to world-readable `/dev/q1track/frametimes` (3 text lines). |
+| Compositor wake time | `u_pacing_compositor_fake.c` | The compositor starts 6 ms before the target vsync (was 3 ms); property `debug.monado.comp_time_ms`. |
+| Playspace | `quest1_hmd.c`, `quest1_track_shm.h`, `comp_multi_compositor.c` | Meta's tracking gives no floor or boundary on Lineage, so the shell sets them through `/dev/q1track/playspace-cmd` (`floor Y`, `boundary X Z ...`). STAGE moves to that floor, the boundary stays put through recenters, `/dev/q1track/playspace` publishes the state, and `xrGetReferenceSpaceBoundsRect(STAGE)` returns a centred rectangle. Per boot only (no persisted tracking map yet). |
 | Helpers | `lineage-tools/` | `ovrstub` (binder stand-ins for Meta's VrApi/vrpowermanager so `trackingservice` runs on Lineage), `vkprobe` (Vulkan check), install scripts, image files, handoff notes. |
 
 ## Build

@@ -9,6 +9,7 @@
  * @ingroup comp_multi
  */
 
+#include "xrt/xrt_config_drivers.h"
 #include "util/u_logging.h"
 #include "xrt/xrt_session.h"
 
@@ -968,6 +969,33 @@ multi_compositor_retire_delivered_locked(struct multi_compositor *mc, int64_t wh
 	slot_clear_locked(mc, &mc->delivered);
 }
 
+#ifdef XRT_BUILD_DRIVER_QUEST1
+// Quest 1: STAGE bounds from the playspace the shell set (drivers/quest1); declared here so the compositor does
+// not depend on the driver's headers. Resolved when the service is linked with drv_quest1.
+bool
+quest1_playspace_bounds(float *out_width, float *out_depth);
+#endif
+
+static xrt_result_t
+multi_compositor_get_reference_bounds_rect(struct xrt_compositor *xc,
+                                           enum xrt_reference_space_type reference_space_type,
+                                           struct xrt_vec2 *bounds)
+{
+	(void)xc;
+#ifdef XRT_BUILD_DRIVER_QUEST1
+	float w, d;
+	if (reference_space_type == XRT_SPACE_REFERENCE_TYPE_STAGE && quest1_playspace_bounds(&w, &d)) {
+		bounds->x = w;
+		bounds->y = d;
+		return XRT_SUCCESS;
+	}
+#endif
+	(void)reference_space_type;
+	bounds->x = 0.0f;
+	bounds->y = 0.0f;
+	return XRT_SPACE_BOUNDS_UNAVAILABLE;
+}
+
 xrt_result_t
 multi_compositor_create(struct multi_system_compositor *msc,
                         const struct xrt_session_info *xsi,
@@ -1007,6 +1035,7 @@ multi_compositor_create(struct multi_system_compositor *msc,
 	mc->base.base.set_thread_hint = multi_compositor_set_thread_hint;
 	mc->base.base.get_display_refresh_rate = multi_compositor_get_display_refresh_rate;
 	mc->base.base.request_display_refresh_rate = multi_compositor_request_display_refresh_rate;
+	mc->base.base.get_reference_bounds_rect = multi_compositor_get_reference_bounds_rect;
 	mc->msc = msc;
 	mc->xses = xses;
 	mc->xsi = *xsi;

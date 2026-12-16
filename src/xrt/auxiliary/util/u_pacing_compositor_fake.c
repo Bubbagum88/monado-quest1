@@ -64,7 +64,22 @@ debug_get_float_option_present_to_display_offset_ms(void)
 #else
 DEBUG_GET_ONCE_FLOAT_OPTION(present_to_display_offset_ms, "U_PACING_COMP_PRESENT_TO_DISPLAY_OFFSET_MS", 4.0f)
 #endif
+#if defined(XRT_OS_ANDROID) && defined(XRT_BUILD_DRIVER_QUEST1)
+// Quest 1: the compositor (distortion on an Adreno 540) needs longer than the default 3 ms to finish before the
+// vsync it targets; a frame that is late shows one refresh later (about a third of frames in drop13/14 logs).
+// GUESS until the COMP lines say otherwise: wake 6 ms ahead. Override: setprop debug.monado.comp_time_ms N.
+static float
+debug_get_float_option_min_comp_time_ms(void)
+{
+	char value[PROP_VALUE_MAX] = {0};
+	if (__system_property_get("debug.monado.comp_time_ms", value) > 0) {
+		return strtof(value, NULL);
+	}
+	return 6.0f;
+}
+#else
 DEBUG_GET_ONCE_FLOAT_OPTION(min_comp_time_ms, "U_PACING_COMP_MIN_TIME_MS", 3.0f)
+#endif
 DEBUG_GET_ONCE_FLOAT_OPTION(comp_time_fraction_percent, "U_PACING_COMP_TIME_FRACTION_PERCENT", 20.0f)
 DEBUG_GET_ONCE_BOOL_OPTION(live_stats, "U_PACING_LIVE_STATS", false)
 
