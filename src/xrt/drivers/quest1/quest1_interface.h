@@ -80,6 +80,14 @@ quest1_recenter_poll(const struct q1track_shm *shm, uint32_t right_buttons, int6
 struct xrt_device *
 quest1_controller_create(struct xrt_device *head, enum xrt_device_type device_type);
 
+//! Playspace: reads shell commands (Q1TRACK_PLAYSPACE_CMD_PATH) at most every 250 ms.
+void
+quest1_playspace_poll(int64_t now_ns);
+
+//! Centred STAGE rectangle that fits the boundary's bounding box; false when no boundary is set.
+bool
+quest1_playspace_bounds(float *out_width, float *out_depth);
+
 #ifdef __cplusplus
 }
 #endif
