@@ -448,10 +448,17 @@ main(int argc, char **argv)
 	hap = open_haptics();
 	{
 		// World-readable frame-timing text file the Monado service rewrites once a second (apps may read it).
-		int sfd = open("/dev/q1track/frametimes", O_RDWR | O_CREAT | O_CLOEXEC, 0666);
-		if (sfd >= 0) {
-			fchmod(sfd, 0666);
-			close(sfd);
+		// Text files the Monado service (an app uid) and the shell read or write; created here because the
+		// directory is root's. frametimes: frame timing; playspace-cmd / playspace: floor and boundary
+		// (quest1_track_shm.h). Emptied at each daemon start.
+		static const char *const files[] = {"/dev/q1track/frametimes", Q1TRACK_PLAYSPACE_CMD_PATH,
+		                                    Q1TRACK_PLAYSPACE_PATH};
+		for (size_t k = 0; k < sizeof(files) / sizeof(files[0]); k++) {
+			int sfd = open(files[k], O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0666);
+			if (sfd >= 0) {
+				fchmod(sfd, 0666);
+				close(sfd);
+			}
 		}
 	}
 	// Real-time for this thread only; libossdk's binder threads stay normal.
