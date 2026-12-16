@@ -627,13 +627,13 @@ pa_mark_delivered(struct u_pacing_app *upa, int64_t frame_id, int64_t when_ns, i
 void
 u_q1_frame_stats_set(int group, const char *line)
 {
-	static char lines[3][200];
-	if (group < 0 || group > 2) {
+	static char lines[4][240];
+	if (group < 0 || group > 3) {
 		return;
 	}
 	snprintf(lines[group], sizeof(lines[group]), "%s", line);
-	char buf[620];
-	int n = snprintf(buf, sizeof(buf), "%s\n%s\n%s\n", lines[0], lines[1], lines[2]);
+	char buf[1000];
+	int n = snprintf(buf, sizeof(buf), "%s\n%s\n%s\n%s\n", lines[0], lines[1], lines[2], lines[3]);
 	int fd = open("/dev/q1track/frametimes", O_WRONLY | O_CLOEXEC);
 	if (fd >= 0) {
 		if (write(fd, buf, (size_t)n) < 0) {

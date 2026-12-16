@@ -404,12 +404,78 @@ done:
 	return true;
 }
 
+/*
+ * Quest 1 latency diagnostic: when each frame was handed to vkQueuePresentKHR, and its desired present time,
+ * kept by frame id so VK_GOOGLE_display_timing's actual present times can be compared with them.
+ */
+#define Q1_LAT_RING 64
+static struct
+{
+	uint64_t id[Q1_LAT_RING];
+	int64_t call_ns[Q1_LAT_RING];
+	int64_t desired_ns[Q1_LAT_RING];
+} q1_lat;
+
+static void
+q1_lat_note_present(uint64_t id, int64_t call_ns, int64_t desired_ns)
+{
+	uint32_t k = (uint32_t)(id % Q1_LAT_RING);
+	q1_lat.id[k] = id;
+	q1_lat.call_ns[k] = call_ns;
+	q1_lat.desired_ns[k] = desired_ns;
+}
+
+static void
+q1_lat_account(struct comp_target_swapchain *cts, const VkPastPresentationTimingGOOGLE *t, int64_t now_ns)
+{
+	static int64_t win_start, sum_late, max_late, sum_queue, max_queue, sum_margin;
+	static uint32_t n, missed;
+	uint32_t k = (uint32_t)(t->presentID % Q1_LAT_RING);
+	if (q1_lat.id[k] != t->presentID || t->actualPresentTime == 0) {
+		return;
+	}
+	// late: actual scanout start after the vsync the pacer aimed at (desired present time we computed).
+	int64_t late = (int64_t)t->actualPresentTime - q1_lat.desired_ns[k];
+	// queue: from the present call to the actual scanout start (what the display offset must cover).
+	int64_t queue = (int64_t)t->actualPresentTime - q1_lat.call_ns[k];
+	sum_late += late;
+	max_late = late > max_late ? late : max_late;
+	sum_queue += queue;
+	max_queue = queue > max_queue ? queue : max_queue;
+	sum_margin += (int64_t)t->presentMargin;
+	if (late > 7 * U_TIME_1MS_IN_NS) {
+		missed++;
+	}
+	n++;
+	if (win_start == 0) {
+		win_start = now_ns;
+	}
+	if (now_ns - win_start >= U_TIME_1S_IN_NS && n > 0) {
+		char l[200];
+		snprintf(l, sizeof(l),
+		         "scanout frames=%u call_to_scanout_avg_ms=%.1f max_ms=%.1f late_vs_target_avg_ms=%.1f max_ms=%.1f "
+		         "missed_target=%u margin_avg_ms=%.1f",
+		         n, (double)sum_queue / n / 1e6, (double)max_queue / 1e6, (double)sum_late / n / 1e6,
+		         (double)max_late / 1e6, missed, (double)sum_margin / n / 1e6);
+		COMP_INFO(cts->base.c, "LAT: %s", l);
+		u_q1_frame_stats_set(3, l);
+		sum_late = max_late = sum_queue = max_queue = sum_margin = 0;
+		n = missed = 0;
+		win_start = now_ns;
+	}
+}
+
 static void
 do_update_timings_google_display_timing(struct comp_target_swapchain *cts)
 {
 	struct vk_bundle *vk = get_vk(cts);
 
 	if (!vk->has_GOOGLE_display_timing) {
+		static bool said;
+		if (!said) {
+			said = true;
+			COMP_INFO(cts->base.c, "LAT: VK_GOOGLE_display_timing not available, no scanout timing");
+		}
 		return;
 	}
 
@@ -442,6 +508,7 @@ do_update_timings_google_display_timing(struct comp_target_swapchain *cts)
 		          timings[i].earliestPresentTime, //
 		          timings[i].presentMargin,       //
 		          now_ns);                        //
+		q1_lat_account(cts, &timings[i], now_ns);
 	}
 
 	free(timings);
@@ -1097,6 +1164,7 @@ comp_target_swapchain_present(struct comp_target *ct,
 
 
 	// Need to take the queue lock for present.
+	q1_lat_note_present((uint64_t)cts->current_frame_id, os_monotonic_get_ns(), desired_present_time_ns);
 	vk_queue_lock(present_queue);
 	VkResult ret = vk->vkQueuePresentKHR(present_queue->queue, &present_info);
 	vk_queue_unlock(present_queue);
