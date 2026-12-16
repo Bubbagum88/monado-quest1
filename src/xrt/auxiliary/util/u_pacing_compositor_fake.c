@@ -173,6 +173,18 @@ struct fake_timing
 
 	//! Live stats we keep track off.
 	struct u_live_stats_ns cpu, draw, submit, gpu, gpu_delay, total_frame;
+
+	/*!
+	 * Quest 1 / Android: sync to the real scanout times that VK_GOOGLE_display_timing reports (pc_info).
+	 * Without them last_present_time_ns never advanced, so the pacer's vsync grid had an arbitrary phase and
+	 * every frame scanned out 17-27 ms after the vsync it was rendered for (drop18 LAT lines, 2026-12-16).
+	 */
+	bool q1_sync;
+	int64_t q1_last_actual_ns;
+	int64_t q1_last_actual_id;
+	int64_t q1_last_info_ns; //!< when the last report arrived (stale reports -> old behaviour)
+	double q1_late_ema_ns;   //!< scanout minus target vsync, smoothed
+	int64_t q1_last_skip_ns;
 };
 
 
@@ -232,6 +244,29 @@ predict_next_frame_present_time(struct fake_timing *ft, int64_t now_ns)
 		predicted_present_time_ns += steps * period_ns;
 	}
 
+#if defined(XRT_OS_ANDROID) && defined(XRT_BUILD_DRIVER_QUEST1)
+	if (ft->q1_sync && ft->q1_last_actual_ns != 0 && now_ns - ft->q1_last_info_ns < 200 * U_TIME_1MS_IN_NS) {
+		// Put the target on the real vsync grid: reported scanout times are vsyncs, so snap to the nearest
+		// one (only the phase is taken from them, never the frame count, so lateness can not feed back).
+		int64_t d = predicted_present_time_ns - ft->q1_last_actual_ns;
+		int64_t k = (d >= 0 ? d + period_ns / 2 : d - period_ns / 2) / period_ns;
+		predicted_present_time_ns = ft->q1_last_actual_ns + k * period_ns;
+		while (predicted_present_time_ns < deadline_ns) {
+			predicted_present_time_ns += period_ns;
+		}
+		// A FIFO queue that filled up once stays full: frames then scan out a whole vsync or more after
+		// their target. Skip one vsync to drain a frame, at most every 2 s, and measure again.
+		if (ft->q1_late_ema_ns > 1.2 * (double)period_ns && now_ns - ft->q1_last_skip_ns > 2 * U_TIME_1S_IN_NS) {
+			UPC_LOG_I("Quest 1: frames %.1f ms late on average, skipping one vsync to drain the queue",
+			          ft->q1_late_ema_ns / 1e6);
+			predicted_present_time_ns += period_ns;
+			ft->q1_last_skip_ns = now_ns;
+			ft->q1_late_ema_ns = 0.0;
+		}
+		ft->last_present_time_ns = predicted_present_time_ns - period_ns;
+	}
+#endif
+
 	return predicted_present_time_ns;
 }
 
@@ -239,6 +274,17 @@ static int64_t
 calc_display_time(struct fake_timing *ft, int64_t present_time_ns)
 {
 	double offset_ms = ft->present_to_display_offset_ms.val;
+#if defined(XRT_OS_ANDROID) && defined(XRT_BUILD_DRIVER_QUEST1)
+	if (ft->q1_sync && ft->q1_last_info_ns != 0) {
+		// Synced: the target vsync is real, so the offset is the panel's own delay (Monado's 4 ms default)
+		// plus whatever lateness is still measured. A display_offset_ms property overrides this.
+		char value[PROP_VALUE_MAX] = {0};
+		if (__system_property_get("debug.monado.display_offset_ms", value) <= 0) {
+			double late_ms = ft->q1_late_ema_ns / 1e6;
+			offset_ms = 4.0 + (late_ms > 0.0 ? late_ms : 0.0);
+		}
+	}
+#endif
 	int64_t offset_ns = time_ms_f_to_ns(offset_ms);
 	return present_time_ns + offset_ns;
 }
@@ -456,6 +502,17 @@ pc_info(struct u_pacing_compositor *upc,
 	 * The compositor might call this function because it selected the
 	 * fake timing code even tho displaying timing is available.
 	 */
+	struct fake_timing *ft = fake_timing(upc);
+	if (!ft->q1_sync || actual_present_time_ns <= 0 || frame_id <= ft->q1_last_actual_id) {
+		return;
+	}
+	ft->q1_last_actual_ns = actual_present_time_ns;
+	ft->q1_last_actual_id = frame_id;
+	ft->q1_last_info_ns = when_ns;
+	double late = (double)(actual_present_time_ns - desired_present_time_ns);
+	ft->q1_late_ema_ns = ft->q1_late_ema_ns == 0.0 ? late : ft->q1_late_ema_ns * 0.95 + late * 0.05;
+	(void)earliest_present_time_ns;
+	(void)present_margin_ns;
 }
 
 static void
@@ -555,6 +612,13 @@ u_pc_fake_create(int64_t estimated_frame_period_ns, int64_t now_ns, struct u_pac
 	ft->base.update_present_offset = pc_update_present_offset;
 	ft->base.destroy = pc_destroy;
 	ft->frame_period_ns = estimated_frame_period_ns;
+#if defined(XRT_OS_ANDROID) && defined(XRT_BUILD_DRIVER_QUEST1)
+	{
+		char value[PROP_VALUE_MAX] = {0};
+		ft->q1_sync = !(__system_property_get("debug.monado.scanout_sync", value) > 0 && value[0] == '0');
+		UPC_LOG_I("Quest 1 scanout sync %s (debug.monado.scanout_sync)", ft->q1_sync ? "on" : "off");
+	}
+#endif
 
 	snprintf(ft->cpu.name, ARRAY_SIZE(ft->cpu.name), "cpu");
 	snprintf(ft->draw.name, ARRAY_SIZE(ft->draw.name), "draw");
