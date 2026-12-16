@@ -444,9 +444,12 @@ static uint32_t q1_gpu_n;
 static void
 q1_comp_stats(struct frame *f, int64_t when_ns)
 {
-	static int64_t win_start, sum_cpu, max_cpu;
+	static int64_t win_start, sum_cpu, max_cpu, max_wake_late;
 	static uint32_t n;
 	int64_t cpu_ns = f->when_submit_end_ns - f->when_woke_ns;
+	// How late the compositor thread woke against the pacer's plan (scheduler delay or a long sleep).
+	int64_t wake_late = f->when_woke_ns - f->predicted_wake_up_time_ns;
+	max_wake_late = wake_late > max_wake_late ? wake_late : max_wake_late;
 	sum_cpu += cpu_ns;
 	max_cpu = cpu_ns > max_cpu ? cpu_ns : max_cpu;
 	n++;
@@ -454,10 +457,13 @@ q1_comp_stats(struct frame *f, int64_t when_ns)
 		win_start = when_ns;
 	}
 	if (when_ns - win_start >= U_TIME_1S_IN_NS && n > 0) {
-		char l[200];
+		char l[240];
 		double gpu_avg = q1_gpu_n ? time_ns_to_ms_f(q1_gpu_sum / q1_gpu_n) : -1.0;
-		snprintf(l, sizeof(l), "comp frames=%u cpu_avg_ms=%.1f cpu_max_ms=%.1f gpu_avg_ms=%.1f gpu_max_ms=%.1f", n,
-		         time_ns_to_ms_f(sum_cpu / n), time_ns_to_ms_f(max_cpu), gpu_avg, time_ns_to_ms_f(q1_gpu_max));
+		snprintf(l, sizeof(l),
+		         "comp frames=%u cpu_avg_ms=%.1f cpu_max_ms=%.1f gpu_avg_ms=%.1f gpu_max_ms=%.1f wake_late_max_ms=%.1f",
+		         n, time_ns_to_ms_f(sum_cpu / n), time_ns_to_ms_f(max_cpu), gpu_avg, time_ns_to_ms_f(q1_gpu_max),
+		         time_ns_to_ms_f(max_wake_late));
+		max_wake_late = 0;
 		U_LOG_I("COMP: %s (gpu -1 = no GPU timestamps)", l);
 		u_q1_frame_stats_set(2, l);
 		sum_cpu = max_cpu = 0;

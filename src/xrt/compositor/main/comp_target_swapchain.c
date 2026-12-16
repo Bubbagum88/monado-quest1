@@ -420,6 +420,9 @@ static struct
 	int64_t desired_ns[Q1_LAT_RING];
 } q1_lat;
 
+// Time spent blocked in vkAcquireNextImageKHR and vkQueuePresentKHR (worst per LAT window).
+static int64_t q1_acquire_max_ns, q1_present_call_max_ns;
+
 static void
 q1_lat_note_present(uint64_t id, int64_t call_ns, int64_t desired_ns)
 {
@@ -433,7 +436,7 @@ static void
 q1_lat_account(struct comp_target_swapchain *cts, const VkPastPresentationTimingGOOGLE *t, int64_t now_ns)
 {
 	static int64_t win_start, sum_late, max_late, sum_queue, max_queue, sum_margin;
-	static uint32_t n, missed;
+	static uint32_t n, missed, extra_vsync;
 	uint32_t k = (uint32_t)(t->presentID % Q1_LAT_RING);
 	if (q1_lat.id[k] != t->presentID || t->actualPresentTime == 0) {
 		return;
@@ -450,17 +453,25 @@ q1_lat_account(struct comp_target_swapchain *cts, const VkPastPresentationTiming
 	if (late > 7 * U_TIME_1MS_IN_NS) {
 		missed++;
 	}
+	// SurfaceFlinger always adds one vsync (latch, then scanout at the next); more than 1.5 vsyncs late is a
+	// real miss: the frame waited behind something.
+	if (late > 20833333) {
+		extra_vsync++;
+	}
 	n++;
 	if (win_start == 0) {
 		win_start = now_ns;
 	}
 	if (now_ns - win_start >= U_TIME_1S_IN_NS && n > 0) {
-		char l[200];
+		char l[300];
 		snprintf(l, sizeof(l),
 		         "scanout frames=%u call_to_scanout_avg_ms=%.1f max_ms=%.1f late_vs_target_avg_ms=%.1f max_ms=%.1f "
-		         "missed_target=%u margin_avg_ms=%.1f",
+		         "missed_target=%u extra_vsync=%u margin_avg_ms=%.1f acquire_max_ms=%.1f present_call_max_ms=%.1f",
 		         n, (double)sum_queue / n / 1e6, (double)max_queue / 1e6, (double)sum_late / n / 1e6,
-		         (double)max_late / 1e6, missed, (double)sum_margin / n / 1e6);
+		         (double)max_late / 1e6, missed, extra_vsync, (double)sum_margin / n / 1e6,
+		         (double)q1_acquire_max_ns / 1e6, (double)q1_present_call_max_ns / 1e6);
+		q1_acquire_max_ns = q1_present_call_max_ns = 0;
+		extra_vsync = 0;
 		COMP_INFO(cts->base.c, "LAT: %s", l);
 		u_q1_frame_stats_set(3, l);
 		sum_late = max_late = sum_queue = max_queue = sum_margin = 0;
@@ -1090,6 +1101,7 @@ comp_target_swapchain_acquire_next_image(struct comp_target *ct, uint32_t *out_i
 	}
 #endif
 
+	int64_t q1_acq_start = os_monotonic_get_ns();
 	VkResult ret = vk->vkAcquireNextImageKHR(  //
 	    vk->device,                            // device
 	    cts->swapchain.handle,                 // swapchain
@@ -1097,6 +1109,10 @@ comp_target_swapchain_acquire_next_image(struct comp_target *ct, uint32_t *out_i
 	    cts->base.semaphores.present_complete, // semaphore
 	    VK_NULL_HANDLE,                        // fence
 	    out_index);                            // pImageIndex
+	{
+		int64_t d = os_monotonic_get_ns() - q1_acq_start;
+		q1_acquire_max_ns = d > q1_acquire_max_ns ? d : q1_acquire_max_ns;
+	}
 	VK_CHK_AND_RET(ret, "vkAcquireNextImageKHR");
 
 #ifdef VK_KHR_shared_presentable_image
@@ -1189,9 +1205,14 @@ comp_target_swapchain_present(struct comp_target *ct,
 
 	// Need to take the queue lock for present.
 	q1_lat_note_present((uint64_t)cts->current_frame_id, os_monotonic_get_ns(), desired_present_time_ns);
+	int64_t q1_pres_start = os_monotonic_get_ns();
 	vk_queue_lock(present_queue);
 	VkResult ret = vk->vkQueuePresentKHR(present_queue->queue, &present_info);
 	vk_queue_unlock(present_queue);
+	{
+		int64_t d = os_monotonic_get_ns() - q1_pres_start;
+		q1_present_call_max_ns = d > q1_present_call_max_ns ? d : q1_present_call_max_ns;
+	}
 
 	{
 		// Frame counter: once a second, present rate and how many intervals were longer than 1.5 refreshes.
