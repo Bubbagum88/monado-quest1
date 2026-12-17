@@ -32,6 +32,7 @@
 #include "util/u_var.h"
 
 #include "quest1_interface.h"
+#include "quest1_guardian.h"
 #include "quest1_track_shm.h"
 
 #include <errno.h>
@@ -292,6 +293,8 @@ ctrl_get_tracked_pose(struct xrt_device *xdev,
 		rel.relation_flags |= XRT_SPACE_RELATION_POSITION_VALID_BIT | XRT_SPACE_RELATION_POSITION_TRACKED_BIT |
 		                      XRT_SPACE_RELATION_LINEAR_VELOCITY_VALID_BIT;
 	}
+	quest1_guardian_device(c->slot == 0 ? Q1G_LEFT : Q1G_RIGHT, rel.pose.position.x, rel.pose.position.z,
+	                       (p->status & (Q1TRACK_POS_VALID | Q1TRACK_POS_TRACKED)) != 0);
 	quest1_recenter_apply(&rel);
 	held[c->slot & 1] = rel;
 	held_ns[c->slot & 1] = os_monotonic_get_ns();
