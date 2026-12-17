@@ -8,6 +8,8 @@
 
 #pragma once
 
+#include <stdbool.h>
+
 #include <stddef.h>
 #include "xrt/xrt_device.h"
 
@@ -90,9 +92,13 @@ quest1_controller_create(struct xrt_device *head, enum xrt_device_type device_ty
 void
 quest1_playspace_poll(int64_t now_ns);
 
-//! Centred STAGE rectangle that fits the boundary's bounding box; false when no boundary is set.
+//! Largest centred STAGE rectangle inside the boundary (sides >= 3 ft); false when there is none.
 bool
 quest1_playspace_bounds(float *out_width, float *out_depth);
+
+//! One device's raw (pre-recenter) floor position for the boundary trigger (device: enum q1g_device).
+void
+quest1_guardian_device(int device, float raw_x, float raw_z, bool tracked);
 
 #ifdef __cplusplus
 }

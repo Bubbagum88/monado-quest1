@@ -73,7 +73,7 @@ if(XRT_BUILD_DRIVER_DEPTHAI)
 endif()
 
 if(XRT_BUILD_DRIVER_QUEST1)
-	add_library(drv_quest1 STATIC quest1/quest1_hmd.c quest1/quest1_controller.c quest1/quest1_interface.h quest1/quest1_track_shm.h)
+	add_library(drv_quest1 STATIC quest1/quest1_hmd.c quest1/quest1_controller.c quest1/quest1_guardian.c quest1/quest1_guardian.h quest1/quest1_interface.h quest1/quest1_track_shm.h)
 	target_link_libraries(drv_quest1 PRIVATE xrt-interfaces aux_os aux_util aux_math)
 	list(APPEND ENABLED_HEADSET_DRIVERS quest1)
 endif()
