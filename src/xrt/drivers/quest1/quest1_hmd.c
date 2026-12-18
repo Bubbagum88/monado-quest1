@@ -33,6 +33,7 @@
 #include <stdlib.h>
 #include "quest1_track_shm.h"
 #include "quest1_lens_decenter.h"
+#include "quest1_guardian.h"
 
 #include <errno.h>
 #include <pthread.h>
@@ -168,6 +169,8 @@ static struct
 	bool dirty;        // state file needs rewriting
 	float hold;        // Oculus-button hold progress 0..1 (shown by the shell as the recenter ring)
 	uint32_t seq;      // completed recenters since the service started
+	uint32_t trig[Q1G_DEVICES]; // boundary trigger flags per device (quest1_guardian.h)
+	float dist[Q1G_DEVICES];    // signed distance to the boundary per device, metres (positive inside)
 } g_ps;
 
 //! Broadcast sink of all sessions (set by the builder), for the reference-space-change event.
@@ -273,6 +276,9 @@ playspace_init(void)
 	char val[PROP_VALUE_MAX] = {0};
 	g_ps.eye = __system_property_get("debug.monado.eye_height_m", val) > 0 ? (float)atof(val) : 1.6f;
 	g_ps.lift = g_ps.eye;
+	for (int i = 0; i < Q1G_DEVICES; i++) {
+		g_ps.dist[i] = Q1G_NO_DISTANCE;
+	}
 	g_ps.dirty = true;
 	U_LOG_I("quest1: eye height %.2f m above STAGE until the shell sets a floor", (double)g_ps.eye);
 }
@@ -312,26 +318,32 @@ quest1_playspace_bounds(float *out_width, float *out_depth)
 	if (!g_ps.init || g_ps.n < 3) {
 		return false;
 	}
-	// The bounding box of the polygon in STAGE, then the largest rectangle centred on the STAGE origin that
-	// stays inside that box. Not an inscribed rectangle of a concave polygon: apps that need the exact shape
+	// The largest rectangle centred on the STAGE origin that stays inside the polygon (concave rooms
+	// included), each side at least 3 ft as on stock (quest1_guardian.c). Apps that need the exact shape
 	// read the polygon from Q1TRACK_PLAYSPACE_PATH.
-	float minx = 1e9f, maxx = -1e9f, minz = 1e9f, maxz = -1e9f;
+	float xs[Q1TRACK_PLAYSPACE_MAX_POINTS], zs[Q1TRACK_PLAYSPACE_MAX_POINTS];
 	for (int i = 0; i < g_ps.n; i++) {
-		float x, z;
-		raw_to_stage_xz(g_ps.px[i], g_ps.pz[i], &x, &z);
-		minx = fminf(minx, x);
-		maxx = fmaxf(maxx, x);
-		minz = fminf(minz, z);
-		maxz = fmaxf(maxz, z);
+		raw_to_stage_xz(g_ps.px[i], g_ps.pz[i], &xs[i], &zs[i]);
 	}
-	float w = 2.0f * fminf(-minx, maxx);
-	float d = 2.0f * fminf(-minz, maxz);
-	if (w <= 0.0f || d <= 0.0f) {
-		return false; // the STAGE origin is outside the boundary
+	return q1g_inscribed_rect(xs, zs, g_ps.n, 0.0f, 0.0f, out_width, out_depth);
+}
+
+void
+quest1_guardian_device(int device, float raw_x, float raw_z, bool tracked)
+{
+	if (!g_ps.init || device < 0 || device >= Q1G_DEVICES) {
+		return;
 	}
-	*out_width = w;
-	*out_depth = d;
-	return true;
+	float d = Q1G_NO_DISTANCE;
+	if (tracked && g_ps.n >= 3) {
+		d = q1g_signed_distance(g_ps.px, g_ps.pz, g_ps.n, raw_x, raw_z, NULL, NULL);
+	}
+	g_ps.dist[device] = d;
+	uint32_t f = q1g_trigger(d, device == Q1G_HEAD ? Q1G_HMD_TRIGGER_M : Q1G_HAND_TRIGGER_M);
+	if (f != g_ps.trig[device]) {
+		g_ps.trig[device] = f;
+		g_ps.dirty = true; // published at the next poll (at most every 250 ms), not every frame
+	}
 }
 
 static void
@@ -341,8 +353,11 @@ playspace_write_state(void)
 	float w = 0.0f, d = 0.0f;
 	quest1_playspace_bounds(&w, &d);
 	int n = snprintf(buf, sizeof(buf), "version 1\nfloor_set %d\nlift_m %.4f\nbounds_m %.3f %.3f\n"
-	                 "recenter_hold %.2f\nrecenter_seq %u\nboundary",
-	                 g_ps.floor_set ? 1 : 0, (double)g_ps.lift, (double)w, (double)d, (double)g_ps.hold, g_ps.seq);
+	                 "recenter_hold %.2f\nrecenter_seq %u\nguardian_trigger %x %x %x\nguardian_distance_m %.3f %.3f %.3f\n"
+	                 "boundary",
+	                 g_ps.floor_set ? 1 : 0, (double)g_ps.lift, (double)w, (double)d, (double)g_ps.hold, g_ps.seq,
+	                 g_ps.trig[0], g_ps.trig[1], g_ps.trig[2], (double)g_ps.dist[0], (double)g_ps.dist[1],
+	                 (double)g_ps.dist[2]);
 	for (int i = 0; i < g_ps.n && n < (int)sizeof(buf) - 40; i++) {
 		float x, z;
 		raw_to_stage_xz(g_ps.px[i], g_ps.pz[i], &x, &z);
@@ -577,6 +592,9 @@ hmd_get_tracked_pose(struct xrt_device *xdev,
 		                      XRT_SPACE_RELATION_LINEAR_VELOCITY_VALID_BIT;
 	}
 	quest1_playspace_poll(os_monotonic_get_ns());
+	// Boundary trigger from the raw (pre-recenter) position: the boundary is kept in that frame.
+	quest1_guardian_device(Q1G_HEAD, rel.pose.position.x, rel.pose.position.z,
+	                       (p.status & (Q1TRACK_POS_VALID | Q1TRACK_POS_TRACKED)) != 0);
 	quest1_recenter_apply(&rel);
 	*out_relation = rel;
 	return XRT_SUCCESS;

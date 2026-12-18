@@ -108,11 +108,16 @@ struct q1track_haptics
  *   version 1
  *   floor_set 0|1
  *   lift_m F                metres between the tracking origin and the STAGE floor
- *   bounds_m W D            centred STAGE rectangle reported by xrGetReferenceSpaceBoundsRect (0 0 = none)
+ *   bounds_m W D            largest centred STAGE rectangle inside the boundary, sides >= 0.9144 m, reported by
+ *                           xrGetReferenceSpaceBoundsRect (0 0 = none)
  *   recenter_hold F         Oculus button hold progress 0..1 in 0.05 steps (0 = not held): the recenter ring
  *   recenter_seq N          completed recenters since the service started (+1 = play the centering animation;
  *                           every session also gets XrEventDataReferenceSpaceChangePending for LOCAL,
  *                           LOCAL_FLOOR and STAGE)
+ *   guardian_trigger H L R  boundary trigger flags (hex) for head, left, right: 0x20 within the trigger distance
+ *                           (0.5 m) of the edge or outside it, 0x1 more than 0.25 m outside, 0x80 more than 6 m
+ *                           outside (quest1_guardian.h); written on change, at most every 250 ms
+ *   guardian_distance_m H L R  signed distance to the edge at that write, positive inside (10000 = unknown)
  *   boundary X Z X Z ...    the polygon in the current STAGE space (empty when none)
  *
  * Lifetime: tmpfs, gone at reboot. Without a persisted tracking map the tracking origin moves at every
