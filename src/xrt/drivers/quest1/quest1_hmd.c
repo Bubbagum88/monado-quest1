@@ -6,7 +6,7 @@
  *
  * Lens numbers (CatmullRom10 knots, chromatic terms, panel size, lens offsets, FOV) are Meta's
  * runtime defaults for the Quest 1, as documented in Quest1-SteamOS docs/quest1-lens.md (MIT).
- * The per-unit display decenter from /persist is not applied yet.
+ * The per-unit display decenter (quest1_lens_decenter.h) is applied to the lens mapping.
  *
  * @ingroup drv_quest1
  */
@@ -32,6 +32,7 @@
 #include <sys/system_properties.h>
 #include <stdlib.h>
 #include "quest1_track_shm.h"
+#include "quest1_lens_decenter.h"
 
 #include <errno.h>
 #include <pthread.h>
@@ -650,8 +651,11 @@ hmd_compute_distortion(struct xrt_device *xdev, uint32_t view, float u, float v,
 
 	// Point on this eye's panel relative to the lens centre, y up, in tan units at the centre.
 	float sx = view == 0 ? -1.0f : 1.0f;
-	float x = ((u - 0.5f) * Q1_PANEL_W_M + sx * Q1_LENS_TO_SCREEN_X) / Q1_METERS_PER_TAN_ANGLE;
-	float y = ((0.5f - v) * Q1_PANEL_H_M + Q1_LENS_TO_SCREEN_Y) / Q1_METERS_PER_TAN_ANGLE;
+	// Per-unit panel alignment (Meta's "decenter"): the image is shifted by whole pixels, none without calibration.
+	float shift[2];
+	q1_decenter_shift_m((int)view, shift);
+	float x = ((u - 0.5f) * Q1_PANEL_W_M + sx * Q1_LENS_TO_SCREEN_X - shift[0]) / Q1_METERS_PER_TAN_ANGLE;
+	float y = ((0.5f - v) * Q1_PANEL_H_M + Q1_LENS_TO_SCREEN_Y - shift[1]) / Q1_METERS_PER_TAN_ANGLE;
 	float rsq = x * x + y * y;
 	float s = q1_catmull_rom10(rsq);
 

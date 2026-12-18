@@ -33,6 +33,7 @@
 #include <unistd.h>
 
 #include "../quest1_track_shm.h"
+#include "../quest1_lens_decenter.h"
 
 struct head_state
 { // Optional<RigidBodyTrackingData v5>, over-allocated
@@ -460,6 +461,23 @@ main(int argc, char **argv)
 				close(sfd);
 			}
 		}
+	}
+	{
+		// Per-unit panel decenter for the Monado service, which cannot read /persist (quest1_lens_decenter.h).
+		int l[2], r[2];
+		bool okl = q1_decenter_read_file("left", l), okr = q1_decenter_read_file("right", r);
+		int dfd = open(Q1_DECENTER_PATH, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+		if (dfd >= 0) {
+			char b[96];
+			int n = snprintf(b, sizeof(b), "left %d %d\nright %d %d\n", okl ? l[0] : 0, okl ? l[1] : 0,
+			                 okr ? r[0] : 0, okr ? r[1] : 0);
+			if (write(dfd, b, (size_t)n) < 0) {
+				// ignore
+			}
+			fchmod(dfd, 0644);
+			close(dfd);
+		}
+		fprintf(stderr, "q1posed: panel decenter left %s right %s\n", okl ? "read" : "none", okr ? "read" : "none");
 	}
 	// Real-time for this thread only; libossdk's binder threads stay normal.
 	struct sched_param sp = {.sched_priority = 10};
