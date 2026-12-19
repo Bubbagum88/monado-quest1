@@ -285,7 +285,14 @@ calc_display_time(struct fake_timing *ft, int64_t present_time_ns)
 		char value[PROP_VALUE_MAX] = {0};
 		if (__system_property_get("debug.monado.display_offset_ms", value) <= 0) {
 			double late_ms = ft->q1_late_ema_ns / 1e6;
-			offset_ms = 4.0 + (late_ms > 0.0 ? late_ms : 0.0);
+			// With scanout timewarp (quest1_hmd.c, on by default) the compositor asks for the pose at the
+			// first row's lighting time and at the last row's, so the offset is where row 0 lights: the
+			// measured scanout start plus 0.1 ms. Without it (debug.monado.scanout_warp 0) the old single
+			// pose 4 ms after the scanout start is used. Quest1-SteamOS measured the same: row 0 about 0.1 ms
+			// after the vsync, 1600 rows in 13.75 ms (docs/direct-scanout.md).
+			char sw[PROP_VALUE_MAX] = {0};
+			bool scanout_warp = !(__system_property_get("debug.monado.scanout_warp", sw) > 0 && sw[0] == '0');
+			offset_ms = (scanout_warp ? 0.1 : 4.0) + (late_ms > 0.0 ? late_ms : 0.0);
 		}
 	}
 #endif

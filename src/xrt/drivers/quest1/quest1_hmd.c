@@ -600,6 +600,30 @@ hmd_get_tracked_pose(struct xrt_device *xdev,
 	return XRT_SUCCESS;
 }
 
+/*!
+ * Scanout timewarp: the panel is scanned row by row, 1600 rows in 13.75 ms, buffer row 0 first (top to bottom of
+ * the buffer the compositor draws, which is already the 180 degree rotated one). Monado then asks for the head pose
+ * at the first row's lighting time and at the last row's and interpolates the rotation down the picture, instead of
+ * one pose for the whole frame: in a 100 deg/s turn the top and bottom were 1.4 degrees apart. Numbers from
+ * Quest1-SteamOS docs/direct-scanout.md (MIT, with permission; nicolas-riera, sheazywi): 116 lines a millisecond.
+ * debug.monado.scanout_warp 0 turns it off (the pacer's display offset follows the same property).
+ */
+static xrt_result_t
+hmd_get_compositor_info(struct xrt_device *xdev,
+                        const struct xrt_device_compositor_mode *mode,
+                        struct xrt_device_compositor_info *out_info)
+{
+	char val[PROP_VALUE_MAX] = {0};
+	bool on = !(__system_property_get("debug.monado.scanout_warp", val) > 0 && val[0] == '0');
+	*out_info = (struct xrt_device_compositor_info){
+	    .panel_refresh_type = on ? XRT_PANEL_REFRESH_TYPE_ROLLING : XRT_PANEL_REFRESH_TYPE_GLOBAL,
+	    .scanout_direction = XRT_SCANOUT_DIRECTION_TOP_TO_BOTTOM,
+	    .scanout_time_ns = on ? 13750000 : 0,
+	};
+	(void)mode;
+	return XRT_SUCCESS;
+}
+
 static xrt_result_t
 hmd_get_visibility_mask(struct xrt_device *xdev,
                         enum xrt_visibility_mask_type type,
@@ -752,6 +776,8 @@ quest1_hmd_create(void)
 	h->base.get_tracked_pose = hmd_get_tracked_pose;
 	h->base.get_view_poses = u_device_get_view_poses;
 	h->base.get_visibility_mask = hmd_get_visibility_mask;
+	h->base.get_compositor_info = hmd_get_compositor_info;
+	h->base.supported.compositor_info = true;
 	h->base.destroy = hmd_destroy;
 	h->base.name = XRT_DEVICE_GENERIC_HMD;
 	h->base.device_type = XRT_DEVICE_TYPE_HMD;
