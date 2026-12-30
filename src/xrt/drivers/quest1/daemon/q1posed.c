@@ -86,6 +86,21 @@ now_ns(void)
 	return (int64_t)ts.tv_sec * 1000000000 + ts.tv_nsec;
 }
 
+//! Print mode only: dump a raw libossdk return buffer so the real field/has_value offsets can be
+//! read off a headset and compared with the inferred Quest1-SteamOS layout (see CONTROLLER-INPUT.md).
+static void
+dump_hex(const char *label, const uint8_t *b, int n)
+{
+	printf("  %s (%d bytes):", label, n);
+	for (int i = 0; i < n; i++) {
+		if (i % 16 == 0) {
+			printf("\n   +%03x:", i);
+		}
+		printf(" %02x", b[i]);
+	}
+	printf("\n");
+}
+
 static int
 load_ossdk(void)
 {
@@ -132,6 +147,12 @@ get_head(int64_t t, struct q1track_pose *out)
 	struct head_state s;
 	memset(&s, 0, sizeof(s));
 	s = ((head_get_state_fn)vt[0])(head, &t);
+	if (g_raw) {
+		// The head works on a headset, so this buffer is the known-good Rosetta stone for the
+		// Optional<RigidBodyTrackingData> wrapper and field offsets the controllers reuse.
+		dump_hex("head getState raw", s.b, 0xb0);
+		printf("    head has_value@0xa0=%02x byte0=%02x\n", s.b[0xA0], s.b[0x00]);
+	}
 	memset(out, 0, sizeof(*out));
 	if (!s.b[0xA0] || !s.b[0x00]) {
 		return;
@@ -173,6 +194,8 @@ refresh_devices(int force)
 	}
 	struct dev_array a = ((hub_enum_fn)vt[1])(hub);
 	ndevs = 0;
+	fprintf(stderr, "q1posed: InputHub enumerate count=%llu (entry stride 0xB8 assumed)\n",
+	        (unsigned long long)a.count);
 	for (uint64_t i = 0; a.data && i < a.count && ndevs < MAXDEV; i++) {
 		const uint8_t *e = (const uint8_t *)a.data + i * 0xB8;
 		memcpy(&devs[ndevs].id, e, 8);
@@ -180,6 +203,9 @@ refresh_devices(int force)
 		memcpy(&devs[ndevs].hand, e + 0x10, 4);
 		fprintf(stderr, "q1posed: device %016llx type %u handedness %u\n", (unsigned long long)devs[ndevs].id,
 		        devs[ndevs].type, devs[ndevs].hand);
+		if (g_raw) {
+			dump_hex("  enumerate entry raw", e, 0xB8);
+		}
 		ndevs++;
 	}
 }
@@ -191,6 +217,13 @@ get_ctrl_pose(uint64_t id, int64_t t, struct q1track_pose *out)
 	struct big_state s;
 	memset(&s, 0, sizeof(s));
 	s = ((ctrl_get_state_fn)vt[0])(ctrls, id, t);
+	if (g_raw) {
+		// The controller pose record is a different version from the head's (the spec reads it as
+		// RigidBodyTrackingData v2, 0xa8 bytes, vs the head's v5 0xa0), so the has_value byte and
+		// field offsets below are inferred, not confirmed. Compare this dump with the head dump.
+		dump_hex("ctrl getState raw", s.b, 0xb0);
+		printf("    ctrl pose has_value@0x98=%02x byte0=%02x\n", s.b[0x98], s.b[0x00]);
+	}
 	memset(out, 0, sizeof(*out));
 	if (!s.b[0x98] || !s.b[0x00]) {
 		return;
@@ -207,7 +240,10 @@ get_ctrl_pose(uint64_t id, int64_t t, struct q1track_pose *out)
 	memcpy(&out->predicted_ns, s.b + 0x68, 8);
 }
 
-static void
+//! Fills *c and returns 1 if the controller's button/input state was readable this call (radio up),
+//! 0 otherwise. The pose (c->pose.valid) is independent: a controller can stream buttons over the
+//! radio with no optical position, or hold an optical pose a moment after the radio drops.
+static int
 get_ctrl(uint64_t id, int64_t t, struct q1track_controller *c)
 {
 	memset(c, 0, sizeof(*c));
@@ -216,14 +252,18 @@ get_ctrl(uint64_t id, int64_t t, struct q1track_controller *c)
 	get_ctrl_pose(id, t, &c->pose);
 	c->connected = c->pose.valid;
 	if (!cinput) {
-		return;
+		return 0;
 	}
 	void **vt = *(void ***)cinput;
 	struct big_state s;
 	memset(&s, 0, sizeof(s));
 	s = ((cin_get_buttons_fn)vt[1])(cinput, id);
+	if (g_raw) {
+		dump_hex("ctrl getButtons raw", s.b, 0xa0);
+		printf("    ctrl input has_value@0x98=%02x\n", s.b[0x98]);
+	}
 	if (!s.b[0x98]) {
-		return;
+		return 0;
 	}
 	c->connected = 1;
 	for (int k = 0; k < 18; k++) {
@@ -273,14 +313,18 @@ get_ctrl(uint64_t id, int64_t t, struct q1track_controller *c)
 		c->stick_x = last[slot].x;
 		c->stick_y = last[slot].y;
 	}
+	return 1;
 }
 
-//! Both controller slots; a controller that lost power keeps its last buttons in libossdk, so a
-//! pose gap over 0.3 s means "not connected" and clears the inputs (as Quest1-SteamOS does).
+//! Both controller slots. "Connected" follows the radio, which a Touch controller keeps up to stream
+//! buttons and IMU independently of the optical LED fix, so it is a recent pose OR a recent input
+//! reading, not optical position alone (the old code gated everything on the pose and dropped buttons
+//! whenever the LEDs were lost or not yet acquired). Buttons/analog clear only when the input itself
+//! goes stale over 0.3 s, so a controller whose LEDs are hidden still sends A/B/trigger/grip/stick.
 static void
 poll_controllers(int64_t t, struct q1track_controller cs[2])
 {
-	static int64_t last_dev, last_valid[2];
+	static int64_t last_dev, last_pose[2], last_input[2];
 	if (!ctrls || !hub) {
 		return;
 	}
@@ -293,12 +337,17 @@ poll_controllers(int64_t t, struct q1track_controller cs[2])
 		if (slot < 0) {
 			continue;
 		}
-		get_ctrl(devs[i].id, t, &cs[slot]);
+		int input_ok = get_ctrl(devs[i].id, t, &cs[slot]);
 		if (cs[slot].pose.valid) {
-			last_valid[slot] = t;
+			last_pose[slot] = t;
 		}
-		cs[slot].connected = last_valid[slot] != 0 && t - last_valid[slot] <= 300000000LL;
-		if (!cs[slot].connected) {
+		if (input_ok) {
+			last_input[slot] = t;
+		}
+		int pose_live = last_pose[slot] != 0 && t - last_pose[slot] <= 300000000LL;
+		int input_live = last_input[slot] != 0 && t - last_input[slot] <= 300000000LL;
+		cs[slot].connected = pose_live || input_live;
+		if (!input_live) {
 			cs[slot].buttons = 0;
 			cs[slot].trigger = cs[slot].grip = cs[slot].stick_x = cs[slot].stick_y = 0.0f;
 		}
@@ -408,6 +457,9 @@ main(int argc, char **argv)
 		if (secs < 1) secs = 1;
 		if (hz < 1) hz = 1;
 		for (int i = 0; i < secs * hz; i++) {
+			// Raw buffer dumps only on the first tick: enough to read the offsets, but they would
+			// bury the per-tick button stream (which is what shows a press) if left on every tick.
+			g_raw = (i == 0);
 			struct q1track_pose p;
 			get_head(now_ns(), &p);
 			printf("valid=%u status=0x%x q=(%.3f %.3f %.3f %.3f) p=(%.3f %.3f %.3f)\n", p.valid, p.status,
@@ -415,7 +467,6 @@ main(int argc, char **argv)
 			       p.position[1], p.position[2]);
 			struct q1track_controller cs[2];
 			memset(cs, 0, sizeof(cs));
-			g_raw = 1;
 			poll_controllers(now_ns(), cs);
 			for (int k = 0; k < 2; k++) {
 				if (cs[k].id) {
@@ -492,8 +543,11 @@ main(int argc, char **argv)
 		__atomic_store_n(&shm->seq, shm->seq + 1, __ATOMIC_RELEASE); // even: done
 		if (t - last_log > 5000000000LL) {
 			last_log = t;
-			fprintf(stderr, "q1posed: %llu updates, head valid=%u status=0x%x, ctrl L conn=%u R conn=%u\n",
-			        (unsigned long long)n, p.valid, p.status, cs[0].connected, cs[1].connected);
+			fprintf(stderr,
+			        "q1posed: %llu updates, head valid=%u status=0x%x, "
+			        "ctrl L(conn=%u pose=%u btn=0x%05x) R(conn=%u pose=%u btn=0x%05x)\n",
+			        (unsigned long long)n, p.valid, p.status, cs[0].connected, cs[0].pose.valid,
+			        cs[0].buttons, cs[1].connected, cs[1].pose.valid, cs[1].buttons);
 		}
 	}
 }
