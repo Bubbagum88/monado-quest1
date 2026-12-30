@@ -13,6 +13,14 @@ offsets, the recenter and eye-height changes (drop13 on), frame stats files (dro
 pacing still misses a refresh in many seconds. Nothing here has been run on more than one
 headset.
 
+Controller input is traced in
+[`src/xrt/drivers/quest1/daemon/CONTROLLER-INPUT.md`](src/xrt/drivers/quest1/daemon/CONTROLLER-INPUT.md):
+`q1posed` now treats a controller as connected when its **radio** is up (a recent pose *or* a
+recent input reading), not only when the optical LED fix holds, so buttons and analog no longer
+depend on optical position. The libossdk controller ABI it reads is still inferred from
+Quest1-SteamOS and not confirmed against our decompile; that doc has the one-shot read-only
+`q1posed print` trace that pins the remaining cause.
+
 ## What was added to upstream Monado
 
 | Piece | Where | What it does |
